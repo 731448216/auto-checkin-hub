@@ -258,7 +258,7 @@ async function putFile(owner, repo, p, content, message){
   if (!r.ok) throw new Error(`上传 ${p} 失败: HTTP ${r.status}`);
 }
 // GitHub Actions Secrets：libsodium sealed box 加密后写入
-async function setSecret(owner, repo, name, value){
+async function getPubKey(owner, repo){
   const pk = await gh('GET', `/repos/${owner}/${repo}/actions/secrets/public-key`);
   // 响应字段为 { key_id, key }（部分老文档写作 public_key，做兼容）
   const pkB64 = String((pk.data && (pk.data.key || pk.data.public_key)) || '').replace(/\s+/g,'');
@@ -267,14 +267,20 @@ async function setSecret(owner, repo, name, value){
   let keyBytes;
   try { keyBytes = Uint8Array.from(atob(pkB64), c=>c.charCodeAt(0)); }
   catch(e){ throw new Error('公钥 base64 解码失败（'+pkB64.slice(0,20)+'…）'); }
-  const box = sealedBox.seal(new TextEncoder().encode(String(value==null?'':value)), keyBytes);
+  return { keyBytes, keyId: pk.data.key_id };
+}
+async function setSecret(owner, repo, name, value, pkInfo){
+  const info = pkInfo || await getPubKey(owner, repo);
+  const box = sealedBox.seal(new TextEncoder().encode(String(value==null?'':value)), info.keyBytes);
   let bin = ''; for (const b of box) bin += String.fromCharCode(b);
   const r = await gh('PUT', `/repos/${owner}/${repo}/actions/secrets/${encodeURIComponent(name)}`,
-    { encrypted_value: btoa(bin), key_id: pk.data.key_id });
+    { encrypted_value: btoa(bin), key_id: info.keyId });
   if (!r.ok) throw new Error(`写入 Secret ${name} 失败: HTTP ${r.status}`);
 }
 async function putVar(owner, repo, name, value){
-  const r = await gh('PUT', `/repos/${owner}/${repo}/actions/variables/${encodeURIComponent(name)}`, { name, value });
+  // 创建变量用 POST；已存在（409）时改用 PUT 更新
+  let r = await gh('POST', `/repos/${owner}/${repo}/actions/variables`, { name, value });
+  if (r.status === 409) r = await gh('PUT', `/repos/${owner}/${repo}/actions/variables/${encodeURIComponent(name)}`, { name, value });
   if (!r.ok) throw new Error(`写入变量 ${name} 失败: HTTP ${r.status}`);
 }
 async function listSecrets(owner, repo){
@@ -307,35 +313,41 @@ function wfTargets(acc){
   if (acc.plan==='both') return ['sign-lynkco.yml','sign-longfor.yml'];
   return [acc.plan==='lynkco_only' ? 'sign-lynkco.yml' : 'sign-longfor.yml'];
 }
-// 写入全部 Secrets（领克 + 天街 + 通知渠道），按 plan 裁剪
+// 写入全部 Secrets（领克 + 天街 + 通知渠道），按 plan 裁剪；公钥只取一次，5 路并发写入
 async function deploySecrets(owner, repo, acc, lines){
   const bark = ((acc.barkKey||'') || settings.barkKey || '').trim();
   const sk = ((acc.sendkey||'') || settings.sendkey || '').trim();
   const plan = acc.plan;
+  const pkInfo = await getPubKey(owner, repo);
+  const jobs = [], varJobs = [];
   if (plan!=='longfor_only'){
-    await setSecret(owner, repo, 'LYNKCO_REFRESH_TOKEN', acc.lynkco.refresh_token);
-    await setSecret(owner, repo, 'LYNKCO_DEVICE_ID', acc.lynkco.device_id);
-    await setSecret(owner, repo, 'LYNKCO_APP_SECRETS', JSON.stringify({ nativeAppKey: APP_KEY, nativeAppSecret: APP_SECRET, nativeAppCode:'', loginAppCode:'' }));
-    const lkNotify = [];
-    if (sk){ await setSecret(owner, repo, 'LYNKCO_SERVERCHAN_SENDKEY', sk); lkNotify.push('Server酱'); }
-    if (bark){ await setSecret(owner, repo, 'LYNKCO_BARK_KEY', bark); lkNotify.push('Bark'); }
-    lines.push(`✅ 领克 Secrets 已加密写入（refreshToken / deviceId / 签名密钥${lkNotify.length?' / '+lkNotify.join('+'):''}）`);
+    jobs.push(['LYNKCO_REFRESH_TOKEN', acc.lynkco.refresh_token],
+              ['LYNKCO_DEVICE_ID', acc.lynkco.device_id],
+              ['LYNKCO_APP_SECRETS', JSON.stringify({ nativeAppKey: APP_KEY, nativeAppSecret: APP_SECRET, nativeAppCode:'', loginAppCode:'' })]);
+    if (sk) jobs.push(['LYNKCO_SERVERCHAN_SENDKEY', sk]);
+    if (bark) jobs.push(['LYNKCO_BARK_KEY', bark]);
   }
   if (plan!=='lynkco_only'){
-    await setSecret(owner, repo, 'LONGFOR_TOKEN', acc.longfor.token);
-    await setSecret(owner, repo, 'LONGFOR_DXRISK_TOKEN', acc.longfor.risk);
-    const lfNotify = [];
-    if (sk){ await setSecret(owner, repo, 'SERVERCHAN_SENDKEY', sk); lfNotify.push('Server酱'); }
-    if (bark){ await setSecret(owner, repo, 'BARK_KEY', bark); lfNotify.push('Bark'); }
-    let extra = '';
+    jobs.push(['LONGFOR_TOKEN', acc.longfor.token],
+              ['LONGFOR_DXRISK_TOKEN', acc.longfor.risk]);
+    if (sk) jobs.push(['SERVERCHAN_SENDKEY', sk]);
+    if (bark) jobs.push(['BARK_KEY', bark]);
     if (acc.longfor.app_token && acc.longfor.app_risk){
-      await setSecret(owner, repo, 'LONGFOR_APP_TOKENS_JSON', JSON.stringify([acc.longfor.app_token]));
-      await setSecret(owner, repo, 'LONGFOR_APP_DXRISK_TOKENS_JSON', JSON.stringify([acc.longfor.app_risk]));
-      await putVar(owner, repo, 'SIGN_APP_ACCOUNT_IDS_JSON', JSON.stringify(['account-1']));
-      extra = ' + App 模式已启用';
+      jobs.push(['LONGFOR_APP_TOKENS_JSON', JSON.stringify([acc.longfor.app_token])],
+                ['LONGFOR_APP_DXRISK_TOKENS_JSON', JSON.stringify([acc.longfor.app_risk])]);
+      varJobs.push(['SIGN_APP_ACCOUNT_IDS_JSON', JSON.stringify(['account-1'])]);
     }
-    lines.push(`✅ 天街 Secrets 已加密写入（token / 风控${lfNotify.length?' / '+lfNotify.join('+'):''}）${extra}`);
   }
+  const CONC = 5;
+  for (let i=0; i<jobs.length; i+=CONC){
+    await Promise.all(jobs.slice(i, i+CONC).map(([n,v]) => setSecret(owner, repo, n, v, pkInfo)));
+    lines.push(`   … 已加密写入 ${Math.min(i+CONC, jobs.length)}/${jobs.length} 个 Secrets`);
+  }
+  for (const [n,v] of varJobs) await putVar(owner, repo, n, v);
+  const parts = [];
+  if (plan!=='longfor_only') parts.push('领克（refreshToken/设备/签名密钥'+((sk||bark)?'/通知':'')+'）');
+  if (plan!=='lynkco_only') parts.push('天街（token/风控'+((sk||bark)?'/通知':'')+((acc.longfor.app_token && acc.longfor.app_risk)?' + App 模式':'')+'）');
+  lines.push('✅ Secrets 已加密写入：' + parts.join('；'));
 }
 
 // ==================== HAR 解析 ====================
@@ -638,8 +650,12 @@ async function deploy(){
     if (cr.status === 422) lines.push('仓库已存在，直接复用');
     const acc = { name:p.name, repo:p.repo, owner, plan:p.plan, engine:'v2', schedule:p.schedule, barkKey:p.barkKey, sendkey:p.sendkey, createdAt:new Date().toISOString(), lynkco:p.lynkco, longfor:p.longfor };
     const files = Object.assign(engineFileSet(p.plan), workflowYmls(p.plan, p.schedule));
-    lines.push(`上传官方引擎源码与工作流（${Object.keys(files).length} 个文件）…`);
-    for (const [rp, content] of Object.entries(files)) await putFile(owner, p.repo, rp, content, `deploy: ${rp}`);
+    const fileEntries = Object.entries(files);
+    lines.push(`上传官方引擎源码与工作流（${fileEntries.length} 个文件，5 路并发）…`);
+    for (let i=0; i<fileEntries.length; i+=5){
+      await Promise.all(fileEntries.slice(i, i+5).map(([rp, c]) => putFile(owner, p.repo, rp, c, `deploy: ${rp}`)));
+      lines.push(`   … 已上传 ${Math.min(i+5, fileEntries.length)}/${fileEntries.length} 个文件`);
+    }
     lines.push('加密写入 GitHub Secrets …');
     await deploySecrets(owner, p.repo, acc, lines);
     // 凭证不入本地存储：只记录已配置标记
