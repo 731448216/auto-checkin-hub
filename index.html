@@ -260,9 +260,14 @@ async function putFile(owner, repo, p, content, message){
 // GitHub Actions Secrets：libsodium sealed box 加密后写入
 async function setSecret(owner, repo, name, value){
   const pk = await gh('GET', `/repos/${owner}/${repo}/actions/secrets/public-key`);
-  if (!pk.ok) throw new Error(`读取仓库公钥失败: HTTP ${pk.status}`);
-  const keyBytes = Uint8Array.from(atob(pk.data.public_key), c=>c.charCodeAt(0));
-  const box = sealedBox.seal(new TextEncoder().encode(value), keyBytes);
+  // 响应字段为 { key_id, key }（部分老文档写作 public_key，做兼容）
+  const pkB64 = String((pk.data && (pk.data.key || pk.data.public_key)) || '').replace(/\s+/g,'');
+  if (!pk.ok || !pkB64 || !(pk.data && pk.data.key_id))
+    throw new Error(`读取仓库公钥失败: HTTP ${pk.status}`);
+  let keyBytes;
+  try { keyBytes = Uint8Array.from(atob(pkB64), c=>c.charCodeAt(0)); }
+  catch(e){ throw new Error('公钥 base64 解码失败（'+pkB64.slice(0,20)+'…）'); }
+  const box = sealedBox.seal(new TextEncoder().encode(String(value==null?'':value)), keyBytes);
   let bin = ''; for (const b of box) bin += String.fromCharCode(b);
   const r = await gh('PUT', `/repos/${owner}/${repo}/actions/secrets/${encodeURIComponent(name)}`,
     { encrypted_value: btoa(bin), key_id: pk.data.key_id });
@@ -596,6 +601,7 @@ async function deploy(){
   if (depBtn.disabled) return;  // 防止部署进行中重复点击
   depBtn.disabled = true; depBtn.textContent = '⏳ 部署进行中，请勿重复点击…';
   logEl.style.display='block';
+  logEl.textContent = '⏳ 正在部署，请稍候…';
   const p = readForm();
   if (editRepo){
     const acc = accounts.find(a=>a.repo===editRepo); if (!acc){ depBtn.disabled=false; depBtn.textContent='💾 保存修改'; return; }
