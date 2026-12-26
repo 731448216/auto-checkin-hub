@@ -153,9 +153,11 @@
       <option value="custom">自定义 cron（UTC）</option>
     </select>
     <div id="cronBox" style="display:none;margin-top:8px"><input id="fCron" placeholder="例如 30 22 * * *（UTC 22:30 = 北京 06:30）"></div>
+    <label>Server酱 SendKey（可选）</label>
+    <input id="fSendkey" placeholder="留空使用全局设置；SCT 开头">
     <label>Bark 推送 Key（可选）</label>
     <input id="fBarkKey" placeholder="留空使用全局设置；Bark App 首页复制的 Key">
-    <div class="hint">签到结果推送到 iPhone Bark App（api.day.app）。领克与天街各自独立推送。</div>
+    <div class="hint">签到结果推送到微信（Server酱）与 iPhone Bark，两者可同时启用。领克与天街各自独立推送。</div>
   </div>
 
   <div class="step" onclick="toggleStep(3)"><div class="n">4</div><div class="t">一键部署</div></div>
@@ -173,7 +175,10 @@
     <label>GitHub Personal Access Token <span class="req">*</span></label>
     <input id="sToken" placeholder="ghp_ 开头经典令牌（需勾选 repo + workflow 权限）">
     <div class="hint">创建地址：github.com/settings/tokens/new · 建议有效期 No expiration</div>
-    <label>默认 Bark 推送 Key</label>
+    <label>默认 Server酱 SendKey</label>
+    <input id="sSendkey" placeholder="留空保持已有；SCT 开头（sct.ftqq.com 免费申请）">
+    <div class="hint">签到结果推送到微信「方糖」公众号 —— 领克与天街引擎均已适配 Server酱。</div>
+    <label>默认 Bark 推送 Key（可选，iPhone Bark App）</label>
     <input id="sBarkKey" placeholder="留空保持已有；Bark App 首页复制的 Key">
     <div class="btn-row">
       <button class="btn" onclick="saveSettings()">保存设置</button>
@@ -216,7 +221,7 @@
 // ==================== 基础 ====================
 const SYNC_REPO = 'auto-checkin-hub-data';
 const APP_KEY = '203760416', APP_SECRET = 'e1msl9aqd101gfcjpo873hrs5jg752og';
-let settings = JSON.parse(localStorage.getItem('ach_settings') || '{"token":"","barkKey":"","owner":""}');
+let settings = JSON.parse(localStorage.getItem('ach_settings') || '{"token":"","barkKey":"","sendkey":"","owner":""}');
 let accounts = JSON.parse(localStorage.getItem('ach_accounts') || '[]');
 let logs = JSON.parse(localStorage.getItem('ach_logs') || '[]');
 let editRepo = null;
@@ -296,21 +301,26 @@ function wfTargets(acc){
   if (acc.plan==='both') return ['sign-lynkco.yml','sign-longfor.yml'];
   return [acc.plan==='lynkco_only' ? 'sign-lynkco.yml' : 'sign-longfor.yml'];
 }
-// 写入全部 Secrets（领克 + 天街 + Bark），按 plan 裁剪
+// 写入全部 Secrets（领克 + 天街 + 通知渠道），按 plan 裁剪
 async function deploySecrets(owner, repo, acc, lines){
   const bark = ((acc.barkKey||'') || settings.barkKey || '').trim();
+  const sk = ((acc.sendkey||'') || settings.sendkey || '').trim();
   const plan = acc.plan;
   if (plan!=='longfor_only'){
     await setSecret(owner, repo, 'LYNKCO_REFRESH_TOKEN', acc.lynkco.refresh_token);
     await setSecret(owner, repo, 'LYNKCO_DEVICE_ID', acc.lynkco.device_id);
     await setSecret(owner, repo, 'LYNKCO_APP_SECRETS', JSON.stringify({ nativeAppKey: APP_KEY, nativeAppSecret: APP_SECRET, nativeAppCode:'', loginAppCode:'' }));
-    if (bark) await setSecret(owner, repo, 'LYNKCO_BARK_KEY', bark);
-    lines.push(`✅ 领克 Secrets 已加密写入（refreshToken / deviceId / 签名密钥${bark?' / Bark':''}）`);
+    const lkNotify = [];
+    if (sk){ await setSecret(owner, repo, 'LYNKCO_SERVERCHAN_SENDKEY', sk); lkNotify.push('Server酱'); }
+    if (bark){ await setSecret(owner, repo, 'LYNKCO_BARK_KEY', bark); lkNotify.push('Bark'); }
+    lines.push(`✅ 领克 Secrets 已加密写入（refreshToken / deviceId / 签名密钥${lkNotify.length?' / '+lkNotify.join('+'):''}）`);
   }
   if (plan!=='lynkco_only'){
     await setSecret(owner, repo, 'LONGFOR_TOKEN', acc.longfor.token);
     await setSecret(owner, repo, 'LONGFOR_DXRISK_TOKEN', acc.longfor.risk);
-    if (bark) await setSecret(owner, repo, 'BARK_KEY', bark);
+    const lfNotify = [];
+    if (sk){ await setSecret(owner, repo, 'SERVERCHAN_SENDKEY', sk); lfNotify.push('Server酱'); }
+    if (bark){ await setSecret(owner, repo, 'BARK_KEY', bark); lfNotify.push('Bark'); }
     let extra = '';
     if (acc.longfor.app_token && acc.longfor.app_risk){
       await setSecret(owner, repo, 'LONGFOR_APP_TOKENS_JSON', JSON.stringify([acc.longfor.app_token]));
@@ -318,7 +328,7 @@ async function deploySecrets(owner, repo, acc, lines){
       await putVar(owner, repo, 'SIGN_APP_ACCOUNT_IDS_JSON', JSON.stringify(['account-1']));
       extra = ' + App 模式已启用';
     }
-    lines.push(`✅ 天街 Secrets 已加密写入（token / 风控${bark?' / Bark':''}）${extra}`);
+    lines.push(`✅ 天街 Secrets 已加密写入（token / 风控${lfNotify.length?' / '+lfNotify.join('+'):''}）${extra}`);
   }
 }
 
@@ -365,7 +375,7 @@ function parseHar(json){
 // ==================== 云端同步 ====================
 async function syncUp(){
   if (!settings.token || !settings.owner) return;
-  const meta = accounts.map(a => ({ name:a.name, repo:a.repo, owner:a.owner, plan:a.plan, engine:a.engine||'v2', schedule:a.schedule, barkKey:a.barkKey||'', createdAt:a.createdAt }));
+  const meta = accounts.map(a => ({ name:a.name, repo:a.repo, owner:a.owner, plan:a.plan, engine:a.engine||'v2', schedule:a.schedule, barkKey:a.barkKey||'', sendkey:a.sendkey||'', createdAt:a.createdAt }));
   const chk = await gh('GET', `/repos/${settings.owner}/${SYNC_REPO}`);
   if (!chk.ok) await gh('POST', '/user/repos', { name: SYNC_REPO, private: true, description: 'Auto Checkin Hub 云端同步' });
   await putFile(settings.owner, SYNC_REPO, 'accounts.json', JSON.stringify(meta, null, 2), 'sync: accounts');
@@ -410,6 +420,12 @@ function planLabel(a){
 function taskLabel(a){
   return a.plan==='longfor_only'?'天街签到（自动过滑块）':a.plan==='lynkco_only'?'领克签到+分享任务（refreshToken 续期）':'领克签到+分享任务 · 天街签到（自动过滑块）';
 }
+function notifyTag(a){
+  const tags = [];
+  if ((a.sendkey||'') || settings.sendkey) tags.push('<span class="tag green">微信·Server酱</span>');
+  if ((a.barkKey||'') || settings.barkKey) tags.push('<span class="tag">Bark</span>');
+  return tags.join('') || '<span class="tag warn">未配置通知</span>';
+}
 function renderAccounts(){
   document.getElementById('acctCnt').textContent = accounts.length;
   document.getElementById('stAccounts').textContent = accounts.length;
@@ -440,7 +456,7 @@ function renderAccounts(){
     return `<div class="card acct">
       <h3>${esc(a.name)} <span class="tag green" style="vertical-align:middle">已部署</span></h3>
       <div class="repo"><a href="https://github.com/${esc(a.owner)}/${esc(a.repo)}" target="_blank">${esc(a.owner)}/${esc(a.repo)}</a> 🔒</div>
-      <div class="tags">${planLabel(a)}${engineTag}<span class="tag">Bark 推送</span></div>
+      <div class="tags">${planLabel(a)}${engineTag}${notifyTag(a)}</div>
       <div class="runline">定时：每天（北京时间）· <span class="cron">${esc(a.schedule)}</span></div>
       <div class="runline">任务：${taskLabel(a)}</div>
       ${runline}${btns}
@@ -456,8 +472,10 @@ function renderLogs(){
 async function saveSettings(){
   const t = document.getElementById('sToken').value.trim();
   const bk = document.getElementById('sBarkKey').value.trim();
+  const sk = document.getElementById('sSendkey').value.trim();
   if (t && /^(ghp_|github_pat_)/.test(t)) settings.token = t;
   if (bk) settings.barkKey = bk;
+  if (sk) settings.sendkey = sk;
   persist(); renderHeader(); renderSettingsPlaceholders();
   if (settings.token){
     const r = await gh('GET','/user');
@@ -469,6 +487,7 @@ function renderSettingsPlaceholders(){
   const masked = settings.token ? settings.token.slice(0,4)+'****'+settings.token.slice(-4) : '';
   document.getElementById('sToken').placeholder = masked ? ('已配置 '+masked+'，留空保持不变') : 'ghp_…';
   document.getElementById('sBarkKey').placeholder = settings.barkKey ? ('已配置 '+settings.barkKey.slice(0,4)+'****，留空保持不变') : 'Bark App 首页复制的 Key';
+  document.getElementById('sSendkey').placeholder = settings.sendkey ? ('已配置 '+settings.sendkey.slice(0,4)+'****，留空保持不变') : 'SCT 开头';
 }
 async function testConn(){
   if (!settings.token) return toast('请先填写 Token');
@@ -502,6 +521,7 @@ function readForm(){
     plan: document.getElementById('fPlan').value,
     schedule: cronValue(),
     barkKey: document.getElementById('fBarkKey').value.trim(),
+    sendkey: document.getElementById('fSendkey').value.trim(),
     lynkco: {
       refresh_token: document.getElementById('fLkRefresh').value.trim(),
       device_id: document.getElementById('fLkDevice').value.trim(),
@@ -517,9 +537,11 @@ function readForm(){
 // 更新单个账号的 Secrets（编辑模式：非空字段才更新）
 async function updateSecrets(owner, repo, acc, p, lines){
   const bark = (p.barkKey || acc.barkKey || settings.barkKey || '').trim();
+  const sk = (p.sendkey || acc.sendkey || settings.sendkey || '').trim();
   if (acc.plan!=='longfor_only'){
     if (p.lynkco.refresh_token) await setSecret(owner, repo, 'LYNKCO_REFRESH_TOKEN', p.lynkco.refresh_token);
     if (p.lynkco.device_id) await setSecret(owner, repo, 'LYNKCO_DEVICE_ID', p.lynkco.device_id);
+    if (sk) await setSecret(owner, repo, 'LYNKCO_SERVERCHAN_SENDKEY', sk);
     if (bark) await setSecret(owner, repo, 'LYNKCO_BARK_KEY', bark);
     lines.push('✅ 领克 Secrets 已更新（留空字段保持不变）');
   }
@@ -531,6 +553,7 @@ async function updateSecrets(owner, repo, acc, p, lines){
       await setSecret(owner, repo, 'LONGFOR_APP_DXRISK_TOKENS_JSON', JSON.stringify([p.longfor.app_risk]));
       await putVar(owner, repo, 'SIGN_APP_ACCOUNT_IDS_JSON', JSON.stringify(['account-1']));
     }
+    if (sk) await setSecret(owner, repo, 'SERVERCHAN_SENDKEY', sk);
     if (bark) await setSecret(owner, repo, 'BARK_KEY', bark);
     lines.push('✅ 天街 Secrets 已更新（留空字段保持不变）');
   }
@@ -546,6 +569,7 @@ async function deploy(){
     const acc = accounts.find(a=>a.repo===editRepo); if (!acc) return;
     if (p.name) acc.name = p.name;
     if (p.barkKey) acc.barkKey = p.barkKey;
+    if (p.sendkey) acc.sendkey = p.sendkey;
     if (p.schedule) acc.schedule = p.schedule;
     const lines = ['更新仓库 '+acc.owner+'/'+acc.repo+' …'];
     try {
@@ -573,7 +597,7 @@ async function deploy(){
     const cr = await gh('POST','/user/repos',{ name: p.repo, private: true, description:`Auto Checkin Hub: ${p.name}`});
     if (!cr.ok && cr.status !== 422) throw new Error(`创建仓库失败: HTTP ${cr.status}`);
     if (cr.status === 422) lines.push('仓库已存在，直接复用');
-    const acc = { name:p.name, repo:p.repo, owner, plan:p.plan, engine:'v2', schedule:p.schedule, barkKey:p.barkKey, createdAt:new Date().toISOString() };
+    const acc = { name:p.name, repo:p.repo, owner, plan:p.plan, engine:'v2', schedule:p.schedule, barkKey:p.barkKey, sendkey:p.sendkey, createdAt:new Date().toISOString() };
     const files = Object.assign(engineFileSet(p.plan), workflowYmls(p.plan, p.schedule));
     lines.push(`上传官方引擎源码与工作流（${Object.keys(files).length} 个文件）…`);
     for (const [rp, content] of Object.entries(files)) await putFile(owner, p.repo, rp, content, `deploy: ${rp}`);
