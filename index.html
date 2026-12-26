@@ -257,6 +257,42 @@ async function putFile(owner, repo, p, content, message){
   const r = await gh('PUT', `/repos/${owner}/${repo}/contents/${q}`, body);
   if (!r.ok) throw new Error(`上传 ${p} 失败: HTTP ${r.status}`);
 }
+// Git Data API：多文件一次性原子提交（blob 并发创建不冲突，ref 仅更新一次，避免 contents API 并发 409）
+async function gitCommitFiles(owner, repo, files, message){
+  const entries = Object.entries(files);
+  const blobs = {};
+  for (let i=0; i<entries.length; i+=8){
+    const results = await Promise.all(entries.slice(i, i+8).map(async ([p, c]) => {
+      const r = await gh('POST', `/repos/${owner}/${repo}/git/blobs`, { content: b64e(c), encoding: 'base64' });
+      if (!r.ok) throw new Error(`创建 blob ${p} 失败: HTTP ${r.status}`);
+      return [p, r.data.sha];
+    }));
+    for (const [p, s] of results) blobs[p] = s;
+  }
+  const ref = await gh('GET', `/repos/${owner}/${repo}/git/ref/heads/main`);
+  let baseCommit = null, baseTree = null;
+  if (ref.ok && ref.data && ref.data.object && ref.data.object.sha){
+    baseCommit = ref.data.object.sha;
+    const c = await gh('GET', `/repos/${owner}/${repo}/git/commits/${baseCommit}`);
+    baseTree = (c.data && c.data.tree && c.data.tree.sha) || null;
+  }
+  const treeBody = { tree: entries.map(([p]) => ({ path: p, mode: '100644', type: 'blob', sha: blobs[p] })) };
+  if (baseTree) treeBody.base_tree = baseTree;
+  const t = await gh('POST', `/repos/${owner}/${repo}/git/trees`, treeBody);
+  if (!t.ok) throw new Error(`创建 tree 失败: HTTP ${t.status}`);
+  const commitBody = { message, tree: t.data.sha };
+  if (baseCommit) commitBody.parents = [baseCommit];
+  const cm = await gh('POST', `/repos/${owner}/${repo}/git/commits`, commitBody);
+  if (!cm.ok) throw new Error(`创建 commit 失败: HTTP ${cm.status}`);
+  if (baseCommit){
+    const r = await gh('PATCH', `/repos/${owner}/${repo}/git/refs/heads/main`, { sha: cm.data.sha, force: false });
+    if (!r.ok) throw new Error(`更新 main 分支失败: HTTP ${r.status}`);
+  } else {
+    const r = await gh('POST', `/repos/${owner}/${repo}/git/refs`, { ref: 'refs/heads/main', sha: cm.data.sha });
+    if (!r.ok && r.status !== 422) throw new Error(`创建 main 分支失败: HTTP ${r.status}`);
+  }
+  return entries.length;
+}
 // GitHub Actions Secrets：libsodium sealed box 加密后写入
 async function getPubKey(owner, repo){
   const pk = await gh('GET', `/repos/${owner}/${repo}/actions/secrets/public-key`);
@@ -651,11 +687,9 @@ async function deploy(){
     const acc = { name:p.name, repo:p.repo, owner, plan:p.plan, engine:'v2', schedule:p.schedule, barkKey:p.barkKey, sendkey:p.sendkey, createdAt:new Date().toISOString(), lynkco:p.lynkco, longfor:p.longfor };
     const files = Object.assign(engineFileSet(p.plan), workflowYmls(p.plan, p.schedule));
     const fileEntries = Object.entries(files);
-    lines.push(`上传官方引擎源码与工作流（${fileEntries.length} 个文件，5 路并发）…`);
-    for (let i=0; i<fileEntries.length; i+=5){
-      await Promise.all(fileEntries.slice(i, i+5).map(([rp, c]) => putFile(owner, p.repo, rp, c, `deploy: ${rp}`)));
-      lines.push(`   … 已上传 ${Math.min(i+5, fileEntries.length)}/${fileEntries.length} 个文件`);
-    }
+    lines.push(`提交官方引擎源码与工作流（${fileEntries.length} 个文件，Git 原子提交）…`);
+    await gitCommitFiles(owner, p.repo, files, 'deploy: Auto Checkin Hub 官方引擎 v2');
+    lines.push(`✅ ${fileEntries.length} 个文件已一次性提交到 main`);
     lines.push('加密写入 GitHub Secrets …');
     await deploySecrets(owner, p.repo, acc, lines);
     // 凭证不入本地存储：只记录已配置标记
