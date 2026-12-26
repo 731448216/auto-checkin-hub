@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Auto Checkin Hub</title>
+<style>
+  :root { --blue:#4c5fe4; --blue-dark:#3a4bd0; --green:#16a34a; --red:#dc2626; --bg:#eef1f6; --card:#fff; --text:#1e2430; --muted:#8a92a6; }
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { background:var(--bg); color:var(--text); font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; max-width:640px; margin:0 auto; padding-bottom:40px; }
+  header { display:flex; align-items:center; gap:12px; padding:18px 16px 10px; }
+  .logo { width:44px; height:44px; border-radius:12px; background:linear-gradient(135deg,#5b6cff,#3d2ee0); display:flex; align-items:center; justify-content:center; font-size:22px; flex-shrink:0; }
+  .brand { font-size:22px; font-weight:800; line-height:1.1; }
+  .conn { background:#dcfce7; color:#15803d; font-size:12px; padding:6px 12px; border-radius:20px; white-space:nowrap; }
+  .conn.bad { background:#fee2e2; color:#b91c1c; }
+  .btn-set { margin-left:auto; background:#fff; border:1px solid #e2e6ef; border-radius:12px; padding:8px 12px; font-size:13px; cursor:pointer; }
+  nav { display:flex; gap:6px; padding:6px 12px 0; overflow-x:auto; border-bottom:1px solid #e5e9f2; position:sticky; top:0; background:var(--bg); z-index:10; }
+  nav button { flex:1; min-width:88px; background:none; border:none; padding:10px 4px; font-size:14px; color:var(--muted); cursor:pointer; border-bottom:3px solid transparent; white-space:nowrap; }
+  nav button.on { color:var(--blue); border-color:var(--blue); font-weight:600; }
+  nav .cnt { background:#e3e7ff; color:var(--blue); border-radius:10px; padding:1px 7px; font-size:12px; margin-left:3px; }
+  .page { display:none; padding:18px 16px; }
+  .page.on { display:block; }
+  h1 { font-size:22px; margin-bottom:6px; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:16px; line-height:1.5; }
+  .card { background:var(--card); border-radius:16px; padding:16px; margin-bottom:14px; box-shadow:0 1px 3px rgba(30,40,80,.06); }
+  .stat-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px; }
+  .stat { background:var(--card); border-radius:16px; padding:16px; box-shadow:0 1px 3px rgba(30,40,80,.06); }
+  .stat .k { color:var(--muted); font-size:13px; }
+  .stat .v { font-size:30px; font-weight:800; margin-top:6px; }
+  label { display:block; font-size:13px; font-weight:600; margin:14px 0 6px; }
+  label .req { color:var(--red); }
+  .hint { color:var(--muted); font-size:12px; margin-top:4px; line-height:1.5; }
+  input, select, textarea { width:100%; border:1px solid #dde2ee; border-radius:10px; padding:11px 12px; font-size:15px; outline:none; background:#fff; }
+  input:focus, select:focus, textarea:focus { border-color:var(--blue); }
+  .step { display:flex; align-items:center; gap:10px; background:var(--card); border-radius:14px; padding:14px 16px; margin-bottom:10px; border:1px solid transparent; cursor:pointer; }
+  .step.on { border-color:var(--blue); background:#f5f6ff; }
+  .step .n { width:26px; height:26px; border-radius:50%; background:#e5e9f2; color:var(--muted); display:flex; align-items:center; justify-content:center; font-weight:700; font-size:13px; flex-shrink:0; }
+  .step.on .n { background:var(--blue); color:#fff; }
+  .step .t { font-size:15px; font-weight:600; }
+  .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; background:var(--blue); color:#fff; border:none; border-radius:12px; padding:12px 18px; font-size:15px; font-weight:600; cursor:pointer; }
+  .btn.gray { background:#fff; color:var(--text); border:1px solid #dde2ee; }
+  .btn.small { padding:7px 12px; font-size:13px; border-radius:10px; }
+  .btn.danger { background:var(--red); }
+  .btn-row { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  .tags { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
+  .tag { font-size:12px; padding:4px 10px; border-radius:8px; background:#eef1f8; color:#4a5268; }
+  .tag.blue { background:#e3e7ff; color:var(--blue); }
+  .tag.green { background:#dcfce7; color:#15803d; }
+  .cron { font-family:ui-monospace,monospace; background:#f4f6fa; padding:2px 8px; border-radius:6px; font-size:13px; }
+  .acct h3 { font-size:18px; }
+  .acct .repo { color:var(--blue); font-size:13px; margin-top:2px; word-break:break-all; }
+  .runline { font-size:13px; margin-top:8px; color:var(--muted); }
+  .runline.ok { color:#15803d; } .runline.fail { color:#b91c1c; } .runline.running { color:#b45309; }
+  .progress { font-family:ui-monospace,monospace; font-size:12px; background:#f8f9fc; border-radius:10px; padding:10px; margin-top:10px; white-space:pre-wrap; word-break:break-all; max-height:220px; overflow-y:auto; display:none; }
+  .log-item { display:flex; gap:10px; padding:12px 0; border-bottom:1px solid #f0f2f7; font-size:14px; line-height:1.5; }
+  .log-item:last-child { border:none; }
+  .log-item .time { color:var(--muted); font-size:12px; white-space:nowrap; padding-top:2px; }
+  .log-item .type { font-weight:700; white-space:nowrap; }
+  .log-item .ok { color:var(--green); } .log-item .bad { color:var(--red); }
+  .toast { position:fixed; left:50%; bottom:30px; transform:translateX(-50%); background:#1e2430; color:#fff; padding:10px 18px; border-radius:12px; font-size:14px; opacity:0; transition:.3s; pointer-events:none; max-width:90%; z-index:99; }
+  .toast.on { opacity:1; }
+  .cred-group { border-top:1px dashed #e5e9f2; margin-top:14px; padding-top:4px; }
+  .cred-group h4 { font-size:14px; margin:10px 0 0; }
+  .modal-bg { position:fixed; inset:0; background:rgba(20,25,40,.5); display:none; align-items:flex-start; justify-content:center; z-index:50; overflow-y:auto; padding:40px 16px; }
+  .modal { background:#fff; border-radius:16px; padding:20px; max-width:640px; width:100%; }
+  .kv { font-size:13px; line-height:1.8; word-break:break-all; }
+  .kv b { color:var(--muted); font-weight:400; margin-right:6px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">⚡</div>
+  <div class="brand">Auto<br>Checkin Hub</div>
+  <div class="conn" id="connBadge">未连接</div>
+  <button class="btn-set" onclick="showTab('set2')">⚙ 全局设置</button>
+</header>
+
+<nav>
+  <button id="tab-ov" class="on" onclick="showTab('ov')">📋 账号总览 <span class="cnt" id="acctCnt">0</span></button>
+  <button id="tab-new" onclick="showTab('new')">➕ 新建账号 / 上传抓包</button>
+  <button id="tab-set" onclick="showTab('set2')">🔑 全局设置</button>
+  <button id="tab-log" onclick="showTab('log')">📜 部署日志</button>
+</nav>
+
+<!-- 账号总览 -->
+<div class="page on" id="page-ov">
+  <h1>已部署账号</h1>
+  <div class="sub">每个账号对应一个独立 GitHub 私有仓库，互不影响；数据云端同步，换设备自动跟随。</div>
+  <div class="stat-grid">
+    <div class="stat"><div class="k">账号数量</div><div class="v" id="stAccounts">0</div></div>
+    <div class="stat"><div class="k">签到任务总数</div><div class="v" id="stTasks">0</div></div>
+    <div class="stat"><div class="k">部署成功</div><div class="v" id="stOk">0</div></div>
+    <div class="stat"><div class="k">私有仓库</div><div class="v" id="stPrivate">0</div></div>
+  </div>
+  <div class="btn-row">
+    <button class="btn gray small" onclick="importRepos(this)">⬇ 从 GitHub 导入已有仓库</button>
+    <button class="btn gray small" onclick="syncDown(true)">☁ 恢复云端账号</button>
+  </div>
+  <div id="acctList"></div>
+</div>
+
+<!-- 新建账号 -->
+<div class="page" id="page-new">
+  <h1>新建签到账号</h1>
+  <div class="sub">上传 Stream 抓包导出的 HAR 文件，自动解析凭证并部署到独立的 GitHub 私有仓库。</div>
+
+  <div class="step on" onclick="toggleStep(0)"><div class="n">1</div><div class="t">账号与仓库</div></div>
+  <div class="card" id="step0">
+    <label>部署方案 <span class="req">*</span></label>
+    <select id="fPlan" onchange="onPlanChange()">
+      <option value="both">⭐ 领克+天街二合一 · auto-sign（推荐）</option>
+      <option value="longfor_only">仅天街签到</option>
+      <option value="lynkco_only">仅领克签到</option>
+    </select>
+    <div class="hint">auto-sign 引擎一次部署领克签到+分享任务与天街签到，凭证轮换后自动回写仓库自持。</div>
+    <label>账号名称 <span class="req">*</span></label>
+    <input id="fName" placeholder="例如：墩墩的签到">
+    <div class="hint">仅用于面板内区分与微信通知标题</div>
+    <label>GitHub 仓库名 <span class="req">*</span></label>
+    <input id="fRepo" placeholder="例如：auto-sign-dundun（自动创建私有仓库）">
+  </div>
+
+  <div class="step" onclick="toggleStep(1)"><div class="n">2</div><div class="t">登录凭证</div></div>
+  <div class="card" id="step1" style="display:none">
+    <label>上传 HAR 抓包</label>
+    <input type="file" id="fHar" accept=".har,.txt" onchange="uploadHar(this)">
+    <div class="hint">建议一次抓包覆盖：领克重新登录 → 领克签到 → 天街打卡。解析结果可在下方手动修改。</div>
+    <div class="progress" id="harResult"></div>
+    <div class="cred-group" id="lynkcoCred">
+      <h4>领克凭证</h4>
+      <label>refreshToken <span class="req">*</span></label>
+      <input id="fLkRefresh" placeholder="登录时下发的长效凭证（eyJ… 或 bearer…）">
+      <label>deviceId <span class="req">*</span></label>
+      <input id="fLkDevice" placeholder="32 位设备 ID">
+      <label>静态 accessToken（可选）</label>
+      <input id="fLkToken" placeholder="续期失败时的备用签到凭证">
+    </div>
+    <div class="cred-group" id="longforCred">
+      <h4>天街凭证</h4>
+      <label>小程序 token / 风控 risk（可选）</label>
+      <div style="display:flex;gap:8px"><input id="fLfToken" placeholder="32 位 token"><input id="fLfRisk" placeholder="dxrisk token"></div>
+      <label>APP token / 风控 risk（可选）</label>
+      <div style="display:flex;gap:8px"><input id="fLfAppToken" placeholder="32 位 app_token"><input id="fLfAppRisk" placeholder="app dxrisk"></div>
+    </div>
+  </div>
+
+  <div class="step" onclick="toggleStep(2)"><div class="n">3</div><div class="t">定时与通知</div></div>
+  <div class="card" id="step2" style="display:none">
+    <label>签到时间（北京时间）<span class="req">*</span></label>
+    <select id="fTimeSel" onchange="onTimeSel()">
+      <option value="1 16 * * *">每天 00:01</option>
+      <option value="0 23 * * *">每天 07:00</option>
+      <option value="0 1 * * *">每天 09:00</option>
+      <option value="custom">自定义 cron（UTC）</option>
+    </select>
+    <div id="cronBox" style="display:none;margin-top:8px"><input id="fCron" placeholder="例如 30 22 * * *（UTC 22:30 = 北京 06:30）"></div>
+    <label>Server酱 SendKey（可选）</label>
+    <input id="fSendkey" placeholder="留空使用全局设置；SCT 开头">
+    <div class="hint">签到结果推送到微信「方糖」公众号，sctapi.ftqq.com 免费申请。</div>
+  </div>
+
+  <div class="step" onclick="toggleStep(3)"><div class="n">4</div><div class="t">一键部署</div></div>
+  <div class="card" id="step3" style="display:none">
+    <button class="btn" style="width:100%" id="btnDeploy" onclick="deploy()">🚀 一键部署并试跑</button>
+    <div class="progress" id="deployLog"></div>
+  </div>
+</div>
+
+<!-- 全局设置 -->
+<div class="page" id="page-set2">
+  <h1>全局设置</h1>
+  <div class="sub">Token 保存在本浏览器 localStorage，不经过任何第三方服务器；请勿在公共电脑上使用。</div>
+  <div class="card">
+    <label>GitHub Personal Access Token <span class="req">*</span></label>
+    <input id="sToken" placeholder="ghp_ 开头经典令牌（需勾选 repo + workflow 权限）">
+    <div class="hint">创建地址：github.com/settings/tokens/new · 建议有效期 No expiration</div>
+    <label>默认 Server酱 SendKey</label>
+    <input id="sSendkey" placeholder="留空保持已有；SCT 开头">
+    <div class="btn-row">
+      <button class="btn" onclick="saveSettings()">保存设置</button>
+      <button class="btn gray" onclick="testConn()">🔌 测试 GitHub 连接</button>
+    </div>
+    <div class="hint">☁ 云端同步仓库：auto-checkin-hub-data（保存账号列表与部署日志）</div>
+  </div>
+  <div class="card">
+    <h4 style="font-size:15px">抓包与部署流程</h4>
+    <div class="hint" style="font-size:13px">
+      1. 手机安装并信任 Stream 抓包证书，打开领克 App / 天街 App，完成签到与登录动作<br>
+      2. 在 Stream 历史中导出 HAR，本页上传自动解析凭证<br>
+      3. 填写账号名与仓库名 → 一键部署，引擎与定时任务自动配置<br>
+      4. refreshToken 约 30 天轮换失效，届时重新抓包更新凭证即可
+    </div>
+  </div>
+</div>
+
+<!-- 部署日志 -->
+<div class="page" id="page-log">
+  <h1>部署与运行日志</h1>
+  <div class="sub">最近 200 条操作记录（保存在浏览器与云端同步仓库）</div>
+  <div class="card" id="logList"></div>
+</div>
+
+<div class="modal-bg" id="modalBg" onclick="if(event.target===this)this.style.display='none'">
+  <div class="modal">
+    <h3 id="modalTitle" style="margin-bottom:12px">配置</h3>
+    <div id="modalBody" class="kv"></div>
+    <div class="btn-row"><button class="btn gray" onclick="document.getElementById('modalBg').style.display='none'">关闭</button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="engine_data.js"></script>
+<script>
+// ==================== 基础 ====================
+const SYNC_REPO = 'auto-checkin-hub-data';
+const APP_KEY = '203760416', APP_SECRET = 'e1msl9aqd101gfcjpo873hrs5jg752og';
+let settings = JSON.parse(localStorage.getItem('ach_settings') || '{"token":"","sendkey":"","owner":""}');
+let accounts = JSON.parse(localStorage.getItem('ach_accounts') || '[]');
+let logs = JSON.parse(localStorage.getItem('ach_logs') || '[]');
+let editRepo = null;
+
+function persist(){ localStorage.setItem('ach_settings', JSON.stringify(settings)); localStorage.setItem('ach_accounts', JSON.stringify(accounts)); localStorage.setItem('ach_logs', JSON.stringify(logs)); }
+function saveLogs(){ logs = logs.slice(0,200); persist(); }
+function addLog(type, ok, msg){ logs.unshift({ t:new Date().toISOString().replace('T',' ').slice(0,19), type, ok, msg:String(msg).slice(0,500) }); saveLogs(); }
+function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('on'); setTimeout(()=>t.classList.remove('on'),3000); }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function b64e(s){ return btoa(unescape(encodeURIComponent(s))); }
+function b64d(s){ return decodeURIComponent(escape(atob(s.replace(/\s/g,'')))); }
+
+// ==================== GitHub API ====================
+async function gh(method, url, body, isJson=true){
+  const headers = { 'Authorization':'token '+settings.token, 'Accept':'application/vnd.github+json' };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const r = await fetch('https://api.github.com'+url, { method, headers, body: body!==undefined?JSON.stringify(body):undefined });
+  let data = null;
+  if (isJson) { try { data = await r.json(); } catch(e){ data = null; } } else data = await r.text();
+  return { status:r.status, ok:r.ok, data };
+}
+async function getRepoFile(owner, repo, p){
+  const r = await gh('GET', `/repos/${owner}/${repo}/contents/${p}`);
+  if (!r.ok || !r.data || !r.data.content) return null;
+  return b64d(r.data.content);
+}
+async function putFile(owner, repo, p, content, message){
+  const q = p.split('/').map(encodeURIComponent).join('/');
+  const cur = await gh('GET', `/repos/${owner}/${repo}/contents/${q}`);
+  const body = { message, content: b64e(content) };
+  if (cur.ok && cur.data && cur.data.sha) body.sha = cur.data.sha;
+  const r = await gh('PUT', `/repos/${owner}/${repo}/contents/${q}`, body);
+  if (!r.ok) throw new Error(`上传 ${p} 失败: HTTP ${r.status}`);
+}
+
+// ==================== 引擎模板 ====================
+function signYml(cron){
+  return `name: daily-sign
+
+on:
+  schedule:
+    - cron: "${cron}"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-sign
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检查仓库可见性（必须 Private）
+        run: |
+          if [ "\${{ github.event.repository.private }}" != "true" ]; then
+            echo "::error::请把仓库设为 Private，避免 state/state.json 中的登录凭据泄露"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装依赖
+        run: pip install -r requirements.txt
+
+      - name: 执行签到任务
+        env:
+          LYNKCO_ACCOUNTS: \${{ secrets.LYNKCO_ACCOUNTS }}
+          LONGFOR_ACCOUNTS: \${{ secrets.LONGFOR_ACCOUNTS }}
+          LYNKCO_NATIVE_APP_KEY: \${{ secrets.LYNKCO_NATIVE_APP_KEY }}
+          LYNKCO_NATIVE_APP_SECRET: \${{ secrets.LYNKCO_NATIVE_APP_SECRET }}
+          PUSHPLUS_TOKEN: \${{ secrets.PUSHPLUS_TOKEN }}
+          SERVERCHAN_SENDKEY: \${{ secrets.SERVERCHAN_SENDKEY }}
+          WXPUSHER_TOKEN: \${{ secrets.WXPUSHER_TOKEN }}
+          WXPUSHER_UID: \${{ secrets.WXPUSHER_UID }}
+        run: python main.py
+
+      - name: 提交轮换后的登录状态
+        if: always()
+        run: |
+          git pull --rebase --autostash origin "\${{ github.ref_name }}" || true
+          if [ -f state/state.json ] && [ -n "$(git status --porcelain state/state.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add state/state.json
+            git commit -m "chore: update sign state [skip ci]"
+            git push
+          fi
+`;
+}
+
+// 引擎源码（部署时逐文件写入仓库）。大文件以路径为 key：
+// app/*.py 与 main.py 等通过 ENGINE_FILES 注入（见下方 <script> 引擎数据）
+let ENGINE_FILES = window.ENGINE_FILES || {};
+
+function buildState(acc){
+  const state = { lynkco:{}, longfor:{}, secrets:{}, accounts:{}, notify:{} };
+  const nm = acc.name;
+  const lkReal = acc.lynkco && (acc.lynkco.refresh_token || acc.lynkco.token || acc.lynkco.device_id);
+  const lfReal = acc.longfor && (acc.longfor.token || acc.longfor.risk || acc.longfor.app_token || acc.longfor.app_risk);
+  if (acc.plan !== 'longfor_only' && lkReal){
+    state.lynkco[nm] = { refresh_token: acc.lynkco.refresh_token||'', device_id: acc.lynkco.device_id||'', token: acc.lynkco.token||'' };
+    state.accounts.LYNKCO_ACCOUNTS = [{ name: nm }];
+  }
+  if (acc.plan !== 'lynkco_only' && lfReal){
+    state.longfor[nm] = { token: acc.longfor.token||'', risk: acc.longfor.risk||'', app_token: acc.longfor.app_token||'', app_risk: acc.longfor.app_risk||'' };
+    state.accounts.LONGFOR_ACCOUNTS = [{ name: nm }];
+  }
+  state.secrets = { nativeAppKey: APP_KEY, nativeAppSecret: APP_SECRET, apkVersion: '4.3.3' };
+  const sk = ((acc.sendkey||'') || settings.sendkey || '').trim();
+  if (sk) state.notify.SERVERCHAN_SENDKEY = sk;
+  return state;
+}
+
+// ==================== HAR 解析 ====================
+const JWT_RE = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/;
+const UUID32_RE = /\b[0-9a-fA-F]{32}\b/;
+function parseHar(json){
+  const out = { lynkco:{refresh_token:'',device_id:'',token:''}, longfor:{token:'',risk:'',app_token:'',app_risk:''}, notes:[] };
+  const entries = (json.log && json.log.entries) || [];
+  for (const e of entries){
+    const url = (e.request && e.request.url) || '';
+    const headers = {};
+    for (const h of ((e.request && e.request.headers) || [])) headers[h.name.toLowerCase()] = h.value;
+    const respText = ((e.response && e.response.content && e.response.content.text) || '');
+    const reqPost = ((e.request && e.request.postData && e.request.postData.text) || '');
+    if (/lynkco/i.test(url)){
+      let m = (respText+reqPost).match(/"refreshToken"\s*:\s*"([^"]+)"/);
+      if (m) out.lynkco.refresh_token = out.lynkco.refresh_token || m[1].replace(/^bearer/i,'');
+      if (!out.lynkco.refresh_token){ const j = respText.match(JWT_RE); if (j) out.lynkco.refresh_token = j[0]; }
+      const auth = headers['authorization'] || '';
+      if (/^bearer/i.test(auth)) out.lynkco.token = auth.replace(/^bearer/i,'');
+      for (const k of Object.keys(headers)){
+        if (/device/i.test(k) && !/cloud|hardware/i.test(k) && UUID32_RE.test(headers[k]))
+          out.lynkco.device_id = headers[k].match(UUID32_RE)[0].toLowerCase();
+      }
+      if (!out.lynkco.device_id){
+        const d = (respText+reqPost).match(/"device[Ii]d"\s*:\s*"([0-9a-fA-F-]{32,36})"/);
+        if (d) out.lynkco.device_id = d[1].replace(/-/g,'').toLowerCase();
+      }
+    }
+    if (/longfor|lhapp|tianjie|dxRisk|dxrisk/i.test(url)){
+      let m = (respText+reqPost).match(/"(?:userToken|token)"\s*:\s*"([0-9a-fA-F]{32})"/);
+      const riskH = headers['dxrisk-token'] || headers['dxrisktoken'] || '';
+      let riskB = (reqPost+respText).match(/"(?:dxRiskToken|dxrisk_token|dxriskToken)"\s*:\s*"([^"]{16,})"/);
+      const isApp = /app/i.test(url);
+      if (m){ if (isApp){ if(!out.longfor.app_token) out.longfor.app_token = m[1]; } else if(!out.longfor.token) out.longfor.token = m[1]; }
+      if (riskH && UUID32_RE.test(riskH)){ const v = riskH.match(UUID32_RE)[0]; if (isApp){ if(!out.longfor.app_risk) out.longfor.app_risk = v; } else if(!out.longfor.risk) out.longfor.risk = v; }
+      else if (riskB){ if (isApp){ if(!out.longfor.app_risk) out.longfor.app_risk = riskB[1]; } else if(!out.longfor.risk) out.longfor.risk = riskB[1]; }
+    }
+  }
+  if (!out.lynkco.refresh_token && !out.lynkco.token) out.notes.push('未在 HAR 中找到领克 refreshToken（确认抓包覆盖了登录时刻）');
+  if (!out.longfor.token && !out.longfor.app_token) out.notes.push('未在 HAR 中找到天街 token');
+  return out;
+}
+
+// ==================== 云端同步 ====================
+async function syncUp(){
+  if (!settings.token || !settings.owner) return;
+  const meta = accounts.map(a => ({ name:a.name, repo:a.repo, owner:a.owner, plan:a.plan, schedule:a.schedule, createdAt:a.createdAt }));
+  const chk = await gh('GET', `/repos/${settings.owner}/${SYNC_REPO}`);
+  if (!chk.ok) await gh('POST', '/user/repos', { name: SYNC_REPO, private: true, description: 'Auto Checkin Hub 云端同步' });
+  await putFile(settings.owner, SYNC_REPO, 'accounts.json', JSON.stringify(meta, null, 2), 'sync: accounts');
+  await putFile(settings.owner, SYNC_REPO, 'logs.json', JSON.stringify(logs.slice(0,100), null, 2), 'sync: logs');
+}
+
+// ==================== UI ====================
+function showTab(id){
+  for (const p of document.querySelectorAll('.page')) p.classList.remove('on');
+  for (const b of document.querySelectorAll('nav button')) b.classList.remove('on');
+  const map = { ov:'tab-ov', new:'tab-new', set2:'tab-set', log:'tab-log' };
+  document.getElementById('page-'+id).classList.add('on');
+  document.getElementById(map[id]).classList.add('on');
+  if (id==='log') renderLogs();
+}
+function toggleStep(i){ const el=document.getElementById('step'+i); el.style.display = el.style.display==='none'?'block':'none'; }
+function onPlanChange(){
+  const plan = document.getElementById('fPlan').value;
+  document.getElementById('lynkcoCred').style.display = plan==='longfor_only'?'none':'block';
+  document.getElementById('longforCred').style.display = plan==='lynkco_only'?'none':'block';
+}
+function onTimeSel(){
+  const v = document.getElementById('fTimeSel').value;
+  document.getElementById('cronBox').style.display = v==='custom'?'block':'none';
+}
+function cronValue(){ const v=document.getElementById('fTimeSel').value; return v==='custom'?document.getElementById('fCron').value.trim():v; }
+
+function renderHeader(){
+  const badge = document.getElementById('connBadge');
+  const masked = settings.token ? settings.token.slice(0,4)+'****'+settings.token.slice(-4) : '';
+  if (settings.token){ badge.textContent = 'GitHub 已连接 ('+masked+')'; badge.classList.remove('bad'); }
+  else { badge.textContent = '未连接 · 请先全局设置'; badge.classList.add('bad'); }
+}
+function renderAccounts(){
+  document.getElementById('acctCnt').textContent = accounts.length;
+  document.getElementById('stAccounts').textContent = accounts.length;
+  document.getElementById('stOk').textContent = accounts.length;
+  document.getElementById('stPrivate').textContent = accounts.length;
+  document.getElementById('stTasks').textContent = accounts.reduce((n,a)=> n + (a.plan==='both'?2:1), 0);
+  document.getElementById('acctList').innerHTML = accounts.map(a=>{
+    const tag = a.plan==='both' ? '<span class="tag blue">领克+天街二合一</span>' : a.plan==='longfor_only' ? '<span class="tag">仅天街</span>' : '<span class="tag">仅领克</span>';
+    return `<div class="card acct">
+      <h3>${esc(a.name)} <span class="tag green" style="vertical-align:middle">已部署</span></h3>
+      <div class="repo"><a href="https://github.com/${esc(a.owner)}/${esc(a.repo)}" target="_blank">${esc(a.owner)}/${esc(a.repo)}</a> 🔒</div>
+      <div class="tags">${tag}<span class="tag">微信通知</span><span class="tag">🤖 自动过滑块</span></div>
+      <div class="runline">定时：每天（北京时间）· <span class="cron">${esc(a.schedule)}</span></div>
+      <div class="runline">任务：${a.plan==='longfor_only'?'天街签到（小程序+App）':a.plan==='lynkco_only'?'领克签到+分享任务':'领克签到+分享任务 · 天街签到'}</div>
+      <div class="runline" id="run-${esc(a.repo)}">📊 暂无运行记录，点击「刷新结果」查询</div>
+      <div class="btn-row">
+        <button class="btn small" onclick="runNow('${esc(a.repo)}',this)">▶ 立即签到</button>
+        <a class="btn gray small" style="text-decoration:none" href="https://github.com/${esc(a.owner)}/${esc(a.repo)}/actions" target="_blank">📊 Actions</a>
+        <button class="btn gray small" onclick="refreshResult('${esc(a.repo)}')">🔄 刷新结果</button>
+      </div>
+      <div class="btn-row">
+        <button class="btn gray small" onclick="editAccount('${esc(a.repo)}')">✏️ 编辑</button>
+        <button class="btn gray small" onclick="viewConfig('${esc(a.repo)}')">📄 查看配置</button>
+        <button class="btn gray small" onclick="redeploy('${esc(a.repo)}')">♻️ 重新部署</button>
+        <button class="btn danger small" onclick="delAccount('${esc(a.repo)}')">🗑 删除</button>
+      </div>
+    </div>`;
+  }).join('') || '<div class="card" style="color:var(--muted)">还没有账号，点上方「新建账号」开始部署，或「从 GitHub 导入已有仓库」。</div>';
+}
+function renderLogs(){
+  document.getElementById('logList').innerHTML = logs.map(l=>
+    `<div class="log-item"><span class="time">${esc(l.t)}</span><span class="type">${esc(l.type)}</span><span class="${l.ok?'ok':'bad'}">${l.ok?'✓':'✗'} ${esc(l.msg)}</span></div>`
+  ).join('') || '<div style="color:var(--muted)">暂无日志</div>';
+}
+
+async function saveSettings(){
+  const t = document.getElementById('sToken').value.trim();
+  const sk = document.getElementById('sSendkey').value.trim();
+  if (t && /^(ghp_|github_pat_)/.test(t)) settings.token = t;
+  if (sk) settings.sendkey = sk;
+  persist(); renderHeader(); renderSettingsPlaceholders();
+  if (settings.token){
+    const r = await gh('GET','/user');
+    if (r.ok){ settings.owner = r.data.login; persist(); toast('已保存，账号: '+r.data.login); }
+    else toast('已保存，但 Token 验证失败: HTTP '+r.status);
+  } else toast('已保存');
+}
+function renderSettingsPlaceholders(){
+  const masked = settings.token ? settings.token.slice(0,4)+'****'+settings.token.slice(-4) : '';
+  document.getElementById('sToken').placeholder = masked ? ('已配置 '+masked+'，留空保持不变') : 'ghp_…';
+  document.getElementById('sSendkey').placeholder = settings.sendkey ? ('已配置 '+settings.sendkey.slice(0,4)+'****，留空保持不变') : 'SCT 开头';
+}
+async function testConn(){
+  if (!settings.token) return toast('请先填写 Token');
+  const r = await gh('GET','/user');
+  if (r.ok){ settings.owner = r.data.login; persist(); toast('连接成功，账号: '+r.data.login); }
+  else toast('连接失败: HTTP '+r.status);
+}
+
+async function uploadHar(input){
+  const f = input.files[0]; if (!f) return;
+  const text = await f.text();
+  const el = document.getElementById('harResult');
+  el.style.display='block'; el.textContent='解析中…';
+  let json; try { json = JSON.parse(text); } catch(e){ el.textContent='❌ 不是有效的 HAR 文件'; return; }
+  const r = parseHar(json);
+  let s = '';
+  if (r.lynkco.refresh_token){ document.getElementById('fLkRefresh').value = r.lynkco.refresh_token; s += '✅ 领克 refreshToken 已填入\n'; }
+  if (r.lynkco.device_id){ document.getElementById('fLkDevice').value = r.lynkco.device_id; s += '✅ 领克 deviceId 已填入\n'; }
+  if (r.lynkco.token){ document.getElementById('fLkToken').value = r.lynkco.token; s += '✅ 领克静态 token 已填入\n'; }
+  if (r.longfor.token){ document.getElementById('fLfToken').value = r.longfor.token; s += '✅ 天街小程序 token 已填入\n'; }
+  if (r.longfor.risk){ document.getElementById('fLfRisk').value = r.longfor.risk; s += '✅ 天街小程序 risk 已填入\n'; }
+  if (r.longfor.app_token){ document.getElementById('fLfAppToken').value = r.longfor.app_token; s += '✅ 天街 APP token 已填入\n'; }
+  if (r.longfor.app_risk){ document.getElementById('fLfAppRisk').value = r.longfor.app_risk; s += '✅ 天街 APP risk 已填入\n'; }
+  for (const n of r.notes) s += '⚠️ '+n+'\n';
+  el.textContent = s || '未解析到凭证，请手动填写';
+}
+
+async function deploy(){
+  if (!settings.token) return toast('请先在全局设置配置 Token');
+  const logEl = document.getElementById('deployLog');
+  logEl.style.display='block';
+  const payload = {
+    name: document.getElementById('fName').value.trim(),
+    repo: document.getElementById('fRepo').value.trim(),
+    plan: document.getElementById('fPlan').value,
+    schedule: cronValue(),
+    sendkey: document.getElementById('fSendkey').value.trim(),
+    lynkco: document.getElementById('fPlan').value==='longfor_only' ? null : {
+      refresh_token: document.getElementById('fLkRefresh').value.trim(),
+      device_id: document.getElementById('fLkDevice').value.trim(),
+      token: document.getElementById('fLkToken').value.trim(),
+    },
+    longfor: document.getElementById('fPlan').value==='lynkco_only' ? null : {
+      token: document.getElementById('fLfToken').value.trim(),
+      risk: document.getElementById('fLfRisk').value.trim(),
+      app_token: document.getElementById('fLfAppToken').value.trim(),
+      app_risk: document.getElementById('fLfAppRisk').value.trim(),
+    },
+  };
+  if (editRepo){
+    const acc = accounts.find(a=>a.repo===editRepo); if (!acc) return;
+    if (payload.name) acc.name = payload.name;
+    if (payload.lynkco && (payload.lynkco.refresh_token||payload.lynkco.device_id)) acc.lynkco = payload.lynkco;
+    if (payload.longfor && (payload.longfor.token||payload.longfor.risk||payload.longfor.app_token||payload.longfor.app_risk)) acc.longfor = payload.longfor;
+    if (payload.schedule) acc.schedule = payload.schedule;
+    if (payload.sendkey) acc.sendkey = payload.sendkey;
+    logEl.textContent = '更新仓库…';
+    try {
+      const lkReal = acc.lynkco && (acc.lynkco.refresh_token||acc.lynkco.token||acc.lynkco.device_id);
+      const lfReal = acc.longfor && (acc.longfor.token||acc.longfor.risk||acc.longfor.app_token||acc.longfor.app_risk);
+      if (lkReal || lfReal) await putFile(acc.owner, acc.repo, 'state/state.json', JSON.stringify(buildState(acc), null, 2)+'\n', 'chore: update credentials (Auto Checkin Hub)');
+      await putFile(acc.owner, acc.repo, '.github/workflows/sign.yml', signYml(acc.schedule), 'chore: update schedule (Auto Checkin Hub)');
+      persist(); addLog('edit', true, `修改账号「${acc.name}（${acc.repo}）」：登录凭证已更新`); syncUp().catch(()=>{});
+      logEl.textContent = '✅ 已保存修改并更新仓库';
+      editRepo = null; await loadUI(); showTab('ov');
+    } catch(e){ logEl.textContent = '❌ '+e.message; addLog('edit', false, e.message); }
+    return;
+  }
+  if (!payload.name || !payload.repo){ logEl.textContent = '❌ 请填写账号名称和仓库名'; return; }
+  if (!/^[A-Za-z0-9._-]+$/.test(payload.repo)){ logEl.textContent = '❌ 仓库名只能包含字母数字 ._-' ; return; }
+  if (accounts.some(a=>a.repo.toLowerCase()===payload.repo.toLowerCase())){ logEl.textContent='❌ 该仓库名已存在'; return; }
+  const owner = settings.owner;
+  const lines = [];
+  try {
+    lines.push(`创建私有仓库 ${owner}/${payload.repo} …`);
+    const cr = await gh('POST','/user/repos',{ name: payload.repo, private: true, description:`auto-sign: ${payload.name}（Auto Checkin Hub 部署）`});
+    if (!cr.ok && cr.status !== 422) throw new Error(`创建仓库失败: HTTP ${cr.status}`);
+    if (cr.status === 422) lines.push('仓库已存在，直接复用');
+    const acc = { ...payload, owner, createdAt: new Date().toISOString() };
+    const files = Object.assign({}, ENGINE_FILES);
+    files['.github/workflows/sign.yml'] = signYml(acc.schedule);
+    files['state/state.json'] = JSON.stringify(buildState(acc), null, 2)+'\n';
+    lines.push(`上传引擎文件（${Object.keys(files).length} 个）…`);
+    for (const [rp, content] of Object.entries(files)) await putFile(owner, payload.repo, rp, content, `deploy: ${rp}`);
+    lines.push('触发首次签到验证 …');
+    const d = await gh('POST', `/repos/${owner}/${payload.repo}/actions/workflows/sign.yml/dispatches`, { ref:'main' });
+    if (d.status !== 204) lines.push(`⚠️ 首次触发失败（HTTP ${d.status}），可稍后手动触发`);
+    accounts.push(acc); persist();
+    addLog('部署', true, `部署成功: ${owner}/${payload.repo}（${payload.name}）`);
+    syncUp().catch(()=>{});
+    lines.push('✅ 部署完成！');
+    logEl.textContent = lines.join('\n');
+    await loadUI(); showTab('ov');
+  } catch(e){
+    addLog('部署', false, '部署失败: '+e.message);
+    lines.push('❌ '+e.message); logEl.textContent = lines.join('\n');
+  }
+}
+
+async function runNow(repo, btn){
+  btn.textContent = '⏳ 触发中…';
+  const acc = accounts.find(a=>a.repo===repo);
+  const r = await gh('POST', `/repos/${acc.owner}/${acc.repo}/actions/workflows/sign.yml/dispatches`, { ref:'main' });
+  if (r.status === 204){ addLog('运行', true, `已手动触发签到工作流（${repo}）`); toast('已触发签到，稍后刷新结果'); setTimeout(()=>refreshResult(repo), 8000); }
+  else toast('触发失败: HTTP '+r.status);
+  btn.textContent = '▶ 立即签到';
+}
+async function refreshResult(repo){
+  const acc = accounts.find(a=>a.repo===repo);
+  const el = document.getElementById('run-'+repo);
+  if (el) el.textContent = '📊 查询中…';
+  const r = await gh('GET', `/repos/${acc.owner}/${acc.repo}/actions/runs?per_page=1`);
+  if (!el) return;
+  const run = r.ok && r.data.workflow_runs && r.data.workflow_runs[0];
+  if (!run){ el.textContent = '📊 暂无运行记录'; return; }
+  let txt='', cls='';
+  if (run.status === 'completed'){ txt = run.conclusion==='success' ? '✅ 上次签到成功 · ' : '❌ 上次运行失败 · '; cls = run.conclusion==='success'?'ok':'fail'; }
+  else { txt = '⏳ 运行中… · '; cls='running'; }
+  el.className = 'runline '+cls;
+  el.innerHTML = txt + esc(run.created_at.slice(0,19).replace('T',' ')) + ` · <a href="${run.html_url}" target="_blank">查看日志</a>`;
+}
+function editAccount(repo){
+  const a = accounts.find(x=>x.repo===repo); if (!a) return;
+  editRepo = repo;
+  showTab('new');
+  document.getElementById('fPlan').value = a.plan; onPlanChange();
+  document.getElementById('fName').value = a.name;
+  document.getElementById('fRepo').value = a.repo; document.getElementById('fRepo').readOnly = true;
+  document.getElementById('fTimeSel').value = a.schedule;
+  document.getElementById('btnDeploy').textContent = '💾 保存修改';
+  toast('编辑模式：更新凭证后点「保存修改」');
+}
+async function viewConfig(repo){
+  const acc = accounts.find(a=>a.repo===repo);
+  const body = document.getElementById('modalBody');
+  document.getElementById('modalTitle').textContent = '配置 · '+repo;
+  const st = await getRepoFile(acc.owner, acc.repo, 'state/state.json');
+  if (st === null){ body.textContent = '读取 state.json 失败'; }
+  else {
+    let s; try { s = JSON.parse(st); } catch(e){ body.textContent='state.json 解析失败'; return; }
+    const nm = acc.name;
+    const lk = s.lynkco && s.lynkco[nm], lf = s.longfor && s.longfor[nm];
+    body.innerHTML =
+      (lk ? `<div><b>领克凭证</b>${(lk.refresh_token||lk.token)?'已配置（轮换自动回写）':'缺失'}</div>` : '') +
+      (lf ? `<div><b>天街凭证</b>${(lf.token||lf.app_token)?'已配置':'缺失'}</div>` : '') +
+      `<div><b>签名密钥</b>${s.secrets && s.secrets.nativeAppKey ? '已内置' : '缺失'}</div>`;
+  }
+  document.getElementById('modalBg').style.display='flex';
+}
+async function redeploy(repo){
+  const acc = accounts.find(a=>a.repo===repo); if (!acc) return;
+  try {
+    await putFile(acc.owner, acc.repo, '.github/workflows/sign.yml', signYml(acc.schedule), 'chore: redeploy schedule (Auto Checkin Hub)');
+    toast('已重新部署（重写引擎定时配置）');
+    addLog('部署', true, `重新部署: ${acc.repo}`);
+  } catch(e){ toast('失败: '+e.message); }
+}
+async function delAccount(repo){
+  if (!confirm('确定删除账号 '+repo+'？将同时删除 GitHub 上的私有仓库！')) return;
+  const acc = accounts.find(a=>a.repo===repo);
+  const r = await gh('DELETE', `/repos/${acc.owner}/${acc.repo}`);
+  accounts = accounts.filter(a=>a.repo!==repo); persist();
+  addLog('删除', true, `已删除账号「${acc.name}」${r.status===204?'，仓库已删除':'，仓库删除失败（Token 缺少 delete_repo 权限），请手动删除'}`);
+  toast('已删除'); await loadUI(); syncUp().catch(()=>{});
+}
+async function importRepos(btn){
+  btn.textContent = '⏳ 导入中…';
+  if (!settings.token) { btn.textContent='⬇ 从 GitHub 导入已有仓库'; return toast('请先配置 Token'); }
+  const r = await gh('GET', '/user/repos?per_page=100&sort=updated&affiliation=owner');
+  if (!r.ok){ btn.textContent='⬇ 从 GitHub 导入已有仓库'; return toast('HTTP '+r.status); }
+  const imported = [];
+  for (const repo of (r.data||[])){
+    if (!repo.private) continue;
+    if (accounts.some(a=>a.repo.toLowerCase()===repo.name.toLowerCase())) continue;
+    const st = await getRepoFile(repo.owner.login, repo.name, 'state/state.json');
+    if (!st) continue;
+    let s; try { s = JSON.parse(st); } catch(e){ continue; }
+    const yml = await getRepoFile(repo.owner.login, repo.name, '.github/workflows/sign.yml');
+    let cron = '1 16 * * *'; if (yml){ const c = yml.match(/cron:\s*"([^"]+)"/); if (c) cron = c[1]; }
+    const hasLk = s.lynkco && Object.keys(s.lynkco).length;
+    const hasLf = s.longfor && Object.keys(s.longfor).length;
+    const name = (hasLk && Object.keys(s.lynkco)[0]) || (hasLf && Object.keys(s.longfor)[0]) || repo.name;
+    accounts.push({
+      name, repo: repo.name, owner: repo.owner.login,
+      plan: hasLk && hasLf ? 'both' : hasLk ? 'lynkco_only' : 'longfor_only',
+      schedule: cron, sendkey: '',
+      lynkco: hasLk ? { imported:true } : null,
+      longfor: hasLf ? { imported:true } : null,
+      createdAt: new Date().toISOString(),
+    });
+    imported.push(repo.name);
+  }
+  persist();
+  addLog('导入', true, imported.length ? `从 GitHub 导入 ${imported.length} 个账号: ${imported.join(', ')}` : '没有发现可导入的签到仓库');
+  await loadUI(); syncUp().catch(()=>{});
+  toast(imported.length ? '导入 '+imported.length+' 个仓库' : '没有发现可导入的仓库');
+  btn.textContent = '⬇ 从 GitHub 导入已有仓库';
+}
+async function syncDown(toastIt){
+  if (!settings.token || !settings.owner) { if (toastIt) toast('请先配置 Token'); return; }
+  const raw = await getRepoFile(settings.owner, SYNC_REPO, 'accounts.json');
+  if (!raw){ if (toastIt) toast('云端还没有同步数据'); return; }
+  const remote = JSON.parse(raw);
+  let n = 0;
+  for (const a of remote) if (!accounts.some(x=>x.repo===a.repo)){ accounts.push(a); n++; }
+  const rlog = await getRepoFile(settings.owner, SYNC_REPO, 'logs.json');
+  if (rlog){ try { const rl = JSON.parse(rlog); for (const l of rl) if (!logs.some(x=>x.t===l.t && x.msg===l.msg)) logs.push(l); logs.sort((a,b)=>b.t.localeCompare(a.t)); } catch(e){} }
+  persist();
+  addLog('restore', true, `已从云端同步仓库恢复 ${n} 个账号信息`);
+  await loadUI();
+  if (toastIt) toast('已恢复 '+n+' 个账号');
+}
+
+async function loadUI(){
+  renderHeader(); renderAccounts(); renderSettingsPlaceholders();
+}
+(async function init(){
+  await loadUI();
+  if (settings.token) syncDown(false);
+})();
+</script>
+</body>
+</html>
