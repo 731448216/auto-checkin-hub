@@ -124,7 +124,7 @@
   <div class="step" onclick="toggleStep(1)"><div class="n">2</div><div class="t">登录凭证</div></div>
   <div class="card" id="step1" style="display:none">
     <label>上传 HAR 抓包</label>
-    <input type="file" id="fHar" accept=".har,.txt" onchange="uploadHar(this)">
+    <input type="file" id="fHar" onchange="uploadHar(this)">
     <div class="hint">建议一次抓包覆盖：领克重新登录 → 领克签到 → 天街打卡。解析结果可在下方手动修改。凭证只加密存入 GitHub Secrets，不保存在浏览器。</div>
     <div class="progress" id="harResult"></div>
     <div class="cred-group" id="lynkcoCred">
