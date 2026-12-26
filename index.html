@@ -687,6 +687,12 @@ async function deploy(){
     const acc = { name:p.name, repo:p.repo, owner, plan:p.plan, engine:'v2', schedule:p.schedule, barkKey:p.barkKey, sendkey:p.sendkey, createdAt:new Date().toISOString(), lynkco:p.lynkco, longfor:p.longfor };
     const files = Object.assign(engineFileSet(p.plan), workflowYmls(p.plan, p.schedule));
     const fileEntries = Object.entries(files);
+    // 空仓库（无 main 分支）Git Data API 会 409，先用 contents API 初始化 README
+    const refChk = await gh('GET', `/repos/${owner}/${p.repo}/git/ref/heads/main`);
+    if (!refChk.ok){
+      lines.push('   空仓库，先初始化 README …');
+      await putFile(owner, p.repo, 'README.md', `# ${p.name}\n\nAuto Checkin Hub 部署的签到仓库（官方引擎 v2）。\n\n> 凭证全部保存在 GitHub Actions Secrets 中，仓库文件不含任何敏感信息。\n`, 'chore: init repo (Auto Checkin Hub)');
+    }
     lines.push(`提交官方引擎源码与工作流（${fileEntries.length} 个文件，Git 原子提交）…`);
     await gitCommitFiles(owner, p.repo, files, 'deploy: Auto Checkin Hub 官方引擎 v2');
     lines.push(`✅ ${fileEntries.length} 个文件已一次性提交到 main`);
