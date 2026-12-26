@@ -162,7 +162,8 @@
 
   <div class="step" onclick="toggleStep(3)"><div class="n">4</div><div class="t">一键部署</div></div>
   <div class="card" id="step3" style="display:none">
-    <button class="btn" style="width:100%" id="btnDeploy" onclick="deploy()">🚀 一键部署并试跑</button>
+    <button class="btn" style="width:100%" id="btnDeploy" onclick="deploy()">🚀 一键部署</button>
+    <div class="hint">部署完成后不会自动试跑，可在账号卡片点「立即签到」手动验证。</div>
     <div class="progress" id="deployLog"></div>
   </div>
 </div>
@@ -433,7 +434,7 @@ function cronValue(){ const v=document.getElementById('fTimeSel').value; return 
 function resetNewForm(){
   document.getElementById('fPlan').disabled = false;
   document.getElementById('fRepo').readOnly = false;
-  document.getElementById('btnDeploy').textContent = '🚀 一键部署并试跑';
+  document.getElementById('btnDeploy').textContent = '🚀 一键部署';
 }
 
 function renderHeader(){
@@ -591,10 +592,13 @@ async function deploy(){
   if (!settings.token) return toast('请先在全局设置配置 Token');
   if (!window.sealedBox || !window.nacl){ document.getElementById('deployLog').textContent = '❌ 加密库未加载（vendor 文件缺失）'; return; }
   const logEl = document.getElementById('deployLog');
+  const depBtn = document.getElementById('btnDeploy');
+  if (depBtn.disabled) return;  // 防止部署进行中重复点击
+  depBtn.disabled = true; depBtn.textContent = '⏳ 部署进行中，请勿重复点击…';
   logEl.style.display='block';
   const p = readForm();
   if (editRepo){
-    const acc = accounts.find(a=>a.repo===editRepo); if (!acc) return;
+    const acc = accounts.find(a=>a.repo===editRepo); if (!acc){ depBtn.disabled=false; depBtn.textContent='💾 保存修改'; return; }
     if (p.name) acc.name = p.name;
     if (p.barkKey) acc.barkKey = p.barkKey;
     if (p.sendkey) acc.sendkey = p.sendkey;
@@ -610,6 +614,7 @@ async function deploy(){
       logEl.textContent = lines.join('\n');
       editRepo = null; resetNewForm(); await loadUI(); showTab('ov');
     } catch(e){ lines.push('❌ '+e.message); logEl.textContent = lines.join('\n'); addLog('edit', false, e.message); }
+    depBtn.disabled = false; depBtn.textContent = '💾 保存修改';
     return;
   }
   resetNewForm();
@@ -625,30 +630,25 @@ async function deploy(){
     const cr = await gh('POST','/user/repos',{ name: p.repo, private: true, description:`Auto Checkin Hub: ${p.name}`});
     if (!cr.ok && cr.status !== 422) throw new Error(`创建仓库失败: HTTP ${cr.status}`);
     if (cr.status === 422) lines.push('仓库已存在，直接复用');
-    const acc = { name:p.name, repo:p.repo, owner, plan:p.plan, engine:'v2', schedule:p.schedule, barkKey:p.barkKey, sendkey:p.sendkey, createdAt:new Date().toISOString() };
+    const acc = { name:p.name, repo:p.repo, owner, plan:p.plan, engine:'v2', schedule:p.schedule, barkKey:p.barkKey, sendkey:p.sendkey, createdAt:new Date().toISOString(), lynkco:p.lynkco, longfor:p.longfor };
     const files = Object.assign(engineFileSet(p.plan), workflowYmls(p.plan, p.schedule));
     lines.push(`上传官方引擎源码与工作流（${Object.keys(files).length} 个文件）…`);
     for (const [rp, content] of Object.entries(files)) await putFile(owner, p.repo, rp, content, `deploy: ${rp}`);
     lines.push('加密写入 GitHub Secrets …');
     await deploySecrets(owner, p.repo, acc, lines);
-    lines.push('触发首次签到验证 …');
-    for (const t of wfTargets(acc)){
-      const d = await gh('POST', `/repos/${owner}/${p.repo}/actions/workflows/${t}/dispatches`, { ref:'main' });
-      if (d.status !== 204) lines.push(`⚠️ ${t} 首次触发失败（HTTP ${d.status}），可稍后手动触发`);
-    }
     // 凭证不入本地存储：只记录已配置标记
-    if (p.plan!=='longfor_only') acc.lynkco = { configured:true };
-    if (p.plan!=='lynkco_only') acc.longfor = { configured:true };
+    acc.lynkco = { configured:true }; acc.longfor = { configured:true };
     accounts.push(acc); persist();
     addLog('部署', true, `部署成功: ${owner}/${p.repo}（${p.name}，官方引擎 v2）`);
     syncUp().catch(()=>{});
-    lines.push('✅ 部署完成！首次签到结果稍后可在 Actions 或「刷新结果」查看');
+    lines.push('✅ 部署完成！未自动试跑——可在账号卡片点「立即签到」手动验证，或等明早定时任务');
     logEl.textContent = lines.join('\n');
     await loadUI(); showTab('ov');
   } catch(e){
     addLog('部署', false, '部署失败: '+e.message);
     lines.push('❌ '+e.message); logEl.textContent = lines.join('\n');
   }
+  depBtn.disabled = false; depBtn.textContent = '🚀 一键部署';
 }
 
 async function runNow(repo, btn){
