@@ -124,7 +124,7 @@
   <div class="step" onclick="toggleStep(1)"><div class="n">2</div><div class="t">登录凭证</div></div>
   <div class="card" id="step1" style="display:none">
     <label>上传 HAR 抓包</label>
-    <input type="file" id="fHar" onchange="uploadHar(this)">
+    <input type="file" id="fHar" accept=".har,.txt" onchange="uploadHar(this)">
     <div class="hint">建议一次抓包覆盖：领克重新登录 → 领克签到 → 天街打卡。解析结果可在下方手动修改。凭证只加密存入 GitHub Secrets，不保存在浏览器。</div>
     <div class="progress" id="harResult"></div>
     <div class="cred-group" id="lynkcoCred">
@@ -162,7 +162,7 @@
 
   <div class="step" onclick="toggleStep(3)"><div class="n">4</div><div class="t">一键部署</div></div>
   <div class="card" id="step3" style="display:none">
-    <button class="btn" style="width:100%" id="btnDeploy" onclick="deploy()">🚀 一键部署</button>
+    <button class="btn" style="width:100%" id="btnDeploy" onclick="deploy()">🚀 一键部署并试跑</button>
     <div class="progress" id="deployLog"></div>
   </div>
 </div>
@@ -357,18 +357,46 @@ function parseHar(json){
         if (d) out.lynkco.device_id = d[1].replace(/-/g,'').toLowerCase();
       }
     }
-    if (/longfor|lhapp|tianjie|dxRisk|dxrisk/i.test(url)){
-      let m = (respText+reqPost).match(/"(?:userToken|token)"\s*:\s*"([0-9a-fA-F]{32})"/);
-      const riskH = headers['dxrisk-token'] || headers['dxrisktoken'] || '';
-      let riskB = (reqPost+respText).match(/"(?:dxRiskToken|dxrisk_token)"\s*:\s*"([^"]{16,})"/);
-      const isApp = /app/i.test(url);
-      if (m){ if (isApp){ if(!out.longfor.app_token) out.longfor.app_token = m[1]; } else if(!out.longfor.token) out.longfor.token = m[1]; }
-      if (riskH && UUID32_RE.test(riskH)){ const v = riskH.match(UUID32_RE)[0]; if (isApp){ if(!out.longfor.app_risk) out.longfor.app_risk = v; } else if(!out.longfor.risk) out.longfor.risk = v; }
-      else if (riskB){ if (isApp){ if(!out.longfor.app_risk) out.longfor.app_risk = riskB[1]; } else if(!out.longfor.risk) out.longfor.risk = riskB[1]; }
+    if (/longfor|lhapp|lh-|tianjie|dxrisk|gw2c|longzhu|longhu/i.test(url)){
+      const blob = respText + reqPost;
+      // App/小程序判定：body 里的 activityId > Bu-Code/Channel header > URL 特征
+      let isApp = null;
+      if (reqPost.includes('11111111111736501868255956070000')) isApp = true;
+      else if (reqPost.includes('11111111111686241863606037740000')) isApp = false;
+      else if (/^l00602$/i.test(String(headers['x-lf-bu-code']||'').trim()) || /^l0$/i.test(String(headers['x-lf-channel']||'').trim())) isApp = true;
+      else if (/^c20400$/i.test(String(headers['x-lf-bu-code']||'').trim()) || /^c2$/i.test(String(headers['x-lf-channel']||'').trim())) isApp = false;
+      else if (/lhapp|\/app\//i.test(url)) isApp = true;
+      // token：签到请求 header（token / X-LF-UserToken）优先，body 兜底
+      let tok = '';
+      const ht = String(headers['x-lf-usertoken']||'').trim(), ht2 = String(headers['token']||'').trim();
+      if (/^[0-9a-fA-F]{24,40}$/.test(ht)) tok = ht;
+      else if (/^[0-9a-fA-F]{24,40}$/.test(ht2)) tok = ht2;
+      if (!tok && !/apm|datain|devops|maia|reportSpan|uploadMobile/i.test(url)){
+        const m = blob.match(/"userToken"\s*:\s*"([0-9a-fA-F]{24,40})"/) || blob.match(/"[Tt]oken"\s*:\s*"([0-9a-fA-F]{24,40})"/);
+        if (m) tok = m[1];
+      }
+      if (tok){
+        if (isApp === true){ if(!out.longfor.app_token) out.longfor.app_token = tok; }
+        else if (!out.longfor.token) out.longfor.token = tok;
+      }
+      // 风控头 X-LF-DXRisk-Token（小程序/App 同名；排除 captcha 与无效值）
+      for (const k of Object.keys(headers)){
+        if (!/dxrisk-token/i.test(k) || /captcha/i.test(k)) continue;
+        const v = String(headers[k]||'').trim();
+        if (!/^[A-Za-z0-9_+=/-]{16,}$/.test(v) || v.toLowerCase()==='undefined') continue;
+        if (isApp === true){ if(!out.longfor.app_risk) out.longfor.app_risk = v; }
+        else if (!out.longfor.risk) out.longfor.risk = v;
+      }
+      let riskB = (reqPost + respText).match(/"(?:dxRiskToken|dxrisk_token)"\s*:\s*"([^"]{16,})"/);
+      if (riskB){
+        if (isApp === true){ if(!out.longfor.app_risk) out.longfor.app_risk = riskB[1]; }
+        else if (!out.longfor.risk) out.longfor.risk = riskB[1];
+      }
     }
   }
   if (!out.lynkco.refresh_token) out.notes.push('未在 HAR 中找到领克 refreshToken（确认抓包覆盖了登录时刻）');
   if (!out.longfor.token && !out.longfor.app_token) out.notes.push('未在 HAR 中找到天街 token');
+  if (!out.longfor.risk && !out.longfor.app_risk) out.notes.push('未找到天街风控 dxrisk —— 抓包时需实际点击「签到」按钮，触发带 X-LF-DXRisk-Token 头的请求');
   return out;
 }
 
@@ -405,7 +433,7 @@ function cronValue(){ const v=document.getElementById('fTimeSel').value; return 
 function resetNewForm(){
   document.getElementById('fPlan').disabled = false;
   document.getElementById('fRepo').readOnly = false;
-  document.getElementById('btnDeploy').textContent = '🚀 一键部署';
+  document.getElementById('btnDeploy').textContent = '🚀 一键部署并试跑';
 }
 
 function renderHeader(){
@@ -603,13 +631,18 @@ async function deploy(){
     for (const [rp, content] of Object.entries(files)) await putFile(owner, p.repo, rp, content, `deploy: ${rp}`);
     lines.push('加密写入 GitHub Secrets …');
     await deploySecrets(owner, p.repo, acc, lines);
+    lines.push('触发首次签到验证 …');
+    for (const t of wfTargets(acc)){
+      const d = await gh('POST', `/repos/${owner}/${p.repo}/actions/workflows/${t}/dispatches`, { ref:'main' });
+      if (d.status !== 204) lines.push(`⚠️ ${t} 首次触发失败（HTTP ${d.status}），可稍后手动触发`);
+    }
     // 凭证不入本地存储：只记录已配置标记
     if (p.plan!=='longfor_only') acc.lynkco = { configured:true };
     if (p.plan!=='lynkco_only') acc.longfor = { configured:true };
     accounts.push(acc); persist();
     addLog('部署', true, `部署成功: ${owner}/${p.repo}（${p.name}，官方引擎 v2）`);
     syncUp().catch(()=>{});
-    lines.push('✅ 部署完成！签到将由定时任务自动执行，可在 Actions 页面手动触发或查看');
+    lines.push('✅ 部署完成！首次签到结果稍后可在 Actions 或「刷新结果」查看');
     logEl.textContent = lines.join('\n');
     await loadUI(); showTab('ov');
   } catch(e){
