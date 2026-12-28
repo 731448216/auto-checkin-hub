@@ -412,16 +412,23 @@ function parseHar(json){
     const respText = ((e.response && e.response.content && e.response.content.text) || '');
     const reqPost = ((e.request && e.request.postData && e.request.postData.text) || '');
     if (/lynkco/i.test(url)){
+      // refreshToken 正确格式是 bearer+UUID（LynkCoHelper env.json.example 规定）；JWT 是 accessToken，不能当 refreshToken
       let m = (respText+reqPost).match(/"refreshToken"\s*:\s*"([^"]+)"/);
-      if (m) out.lynkco.refresh_token = out.lynkco.refresh_token || m[1].replace(/^bearer/i,'');
-      if (!out.lynkco.refresh_token){ const j = respText.match(JWT_RE); if (j) out.lynkco.refresh_token = j[0]; }
+      if (m && /^bearer[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/i.test(m[1]))
+        out.lynkco.refresh_token = out.lynkco.refresh_token || m[1];
+      if (!out.lynkco.refresh_token){
+        const u = (respText+reqPost).match(/\bbearer([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\b/);
+        if (u) out.lynkco.refresh_token = 'bearer' + u[1];
+      }
       for (const k of Object.keys(headers)){
-        if (/device/i.test(k) && !/cloud|hardware/i.test(k) && UUID32_RE.test(headers[k]))
-          out.lynkco.device_id = headers[k].match(UUID32_RE)[0].toLowerCase();
+        if (/device/i.test(k) && !/cloud|hardware/i.test(k)){
+          const dv = headers[k].match(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32}/);
+          if (dv) out.lynkco.device_id = dv[0]; // 原样保留大小写与连字符（续期签名需要一致格式）
+        }
       }
       if (!out.lynkco.device_id){
         const d = (respText+reqPost).match(/"device[Ii]d"\s*:\s*"([0-9a-fA-F-]{32,36})"/);
-        if (d) out.lynkco.device_id = d[1].replace(/-/g,'').toLowerCase();
+        if (d) out.lynkco.device_id = d[1];
       }
     }
     if (/longfor|lhapp|lh-|tianjie|dxrisk|gw2c|longzhu|longhu/i.test(url)){
