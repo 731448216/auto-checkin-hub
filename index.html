@@ -362,6 +362,35 @@ function wfTargets(acc){
   if (acc.plan==='both') return ['sign-lynkco.yml','sign-longfor.yml'];
   return [acc.plan==='lynkco_only' ? 'sign-lynkco.yml' : 'sign-longfor.yml'];
 }
+// 暂停/恢复定时：通过 GitHub API 禁用/启用 workflow（暂停后 schedule 不再触发，手动试跑也会被面板拦截）
+async function fetchWfStates(acc){
+  const wf = await gh('GET', `/repos/${acc.owner}/${acc.repo}/actions/workflows`);
+  if (!wf.ok) return null;
+  const names = wfTargets(acc);
+  return (wf.data.workflows||[]).filter(w=>names.some(n=>(w.path||'').endsWith('/'+n)));
+}
+async function togglePause(repo, btn){
+  const acc = accounts.find(a=>a.repo===repo);
+  if (!acc) return;
+  const wantPause = !acc.paused;
+  const verb = wantPause ? '暂停' : '恢复';
+  if (!confirm(`确认${verb}「${repo}」的定时签到？`)) return;
+  if (btn){ btn.disabled = true; btn.textContent = '⏳ ' + verb + '中…'; }
+  const targets = await fetchWfStates(acc);
+  if (!targets || !targets.length){
+    if (btn){ btn.disabled = false; btn.textContent = wantPause ? '⏸ 暂停定时' : '▶ 恢复定时'; }
+    addLog('查询', false, '未能读取 workflow 状态，请稍后重试'); return;
+  }
+  let ok = true;
+  for (const w of targets){
+    const r = await gh('PUT', `/repos/${acc.owner}/${acc.repo}/actions/workflows/${w.id}/${wantPause?'disable':'enable'}`);
+    if (r.status !== 204) ok = false;
+  }
+  acc.paused = wantPause && ok;
+  persist(); renderAccounts();
+  addLog(verb, ok, ok ? `「${repo}」定时已${verb}` : `「${repo}」${verb}时部分操作失败，请刷新结果核对`);
+  syncUp().catch(()=>{});
+}
 // 写入全部 Secrets（领克 + 天街 + 通知渠道），按 plan 裁剪；公钥只取一次，5 路并发写入
 async function deploySecrets(owner, repo, acc, lines){
   const bark = ((acc.barkKey||'') || settings.barkKey || '').trim();
@@ -570,6 +599,7 @@ function renderAccounts(){
     let btns = `<div class="btn-row">
         <a class="btn gray small" style="text-decoration:none" href="https://github.com/${esc(a.owner)}/${esc(a.repo)}/actions" target="_blank">📊 Actions</a>
         <button class="btn gray small" onclick="refreshResult('${esc(a.repo)}')">🔄 刷新结果</button>
+        <button class="btn gray small" onclick="togglePause('${esc(a.repo)}', this)">${a.paused ? '▶ 恢复定时' : '⏸ 暂停定时'}</button>
       </div>`;
     if (a.missing){
       btns += `<div class="btn-row"><button class="btn gray small" onclick="removeAccount('${esc(a.repo)}')">✖ 移除记录</button></div>
@@ -589,7 +619,7 @@ function renderAccounts(){
     return `<div class="card acct">
       <h3>${esc(a.name)} <span class="tag green" style="vertical-align:middle">已部署</span></h3>
       <div class="repo"><a href="https://github.com/${esc(a.owner)}/${esc(a.repo)}" target="_blank">${esc(a.owner)}/${esc(a.repo)}</a> 🔒</div>
-      <div class="tags">${planLabel(a)}${engineTag}${notifyTag(a)}${missTag}</div>
+      <div class="tags">${planLabel(a)}${engineTag}${notifyTag(a)}${a.paused ? '<span class="tag warn">⏸ 定时已暂停</span>' : ''}${missTag}</div>
       <div class="runline">定时：每天（北京时间）· <span class="cron">${esc(a.schedule)}</span></div>
       <div class="runline">任务：${taskLabel(a)}</div>
       ${runline}${btns}
@@ -765,6 +795,8 @@ async function deploy(){
 }
 
 async function runNow(repo, btn){
+  const accP = accounts.find(a=>a.repo===repo);
+  if (accP && accP.paused){ alert('该账号定时已暂停，请先点「▶ 恢复定时」再手动试跑'); return; }
   btn.textContent = '⏳ 触发中…';
   const acc = accounts.find(a=>a.repo===repo);
   let ok = true;
@@ -782,6 +814,9 @@ async function refreshResult(repo){
   if (el) el.textContent = '📊 查询中…';
   const r = await gh('GET', `/repos/${acc.owner}/${acc.repo}/actions/runs?per_page=10`);
   if (r.status === 404){ acc.missing = true; persist(); renderAccounts(); return; }
+  // 以 GitHub 实际状态校正本地「已暂停」标记
+  const states = await fetchWfStates(acc);
+  if (states && states.length) acc.paused = states.every(w=>w.state !== 'active');
   if (!el) return;
   if (!r.ok){ el.textContent = '📊 查询失败: HTTP '+r.status; return; }
   const runs = (r.data.workflow_runs)||[];
