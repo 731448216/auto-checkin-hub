@@ -150,9 +150,17 @@
       <option value="1 16 * * *">每天 00:01</option>
       <option value="0 23 * * *">每天 07:00</option>
       <option value="0 1 * * *">每天 09:00</option>
-      <option value="custom">自定义 cron（UTC）</option>
+      <option value="custom">自定义时间…</option>
     </select>
-    <div id="cronBox" style="display:none;margin-top:8px"><input id="fCron" placeholder="例如 30 22 * * *（UTC 22:30 = 北京 06:30）"></div>
+    <div id="cronBox" style="display:none;margin-top:8px">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <b>每天</b>
+        <select id="fBJH" onchange="updateCronFromBJ()"></select><span>点</span>
+        <select id="fBJM" onchange="updateCronFromBJ()"></select><span>分（北京时间）</span>
+      </div>
+      <div class="hint" id="cronHint" style="margin-top:6px"></div>
+      <input id="fCron" placeholder="选好时间后自动换算，也可手动填 UTC cron">
+    </div>
     <label>Server酱 SendKey（可选）</label>
     <input id="fSendkey" placeholder="留空使用全局设置；SCT 开头">
     <label>Bark 推送 Key（可选）</label>
@@ -314,10 +322,15 @@ async function setSecret(owner, repo, name, value, pkInfo){
   if (!r.ok) throw new Error(`写入 Secret ${name} 失败: HTTP ${r.status}`);
 }
 async function putVar(owner, repo, name, value){
-  // 创建变量用 POST；已存在（409）时改用 PUT 更新
-  let r = await gh('POST', `/repos/${owner}/${repo}/actions/variables`, { name, value });
-  if (r.status === 409) r = await gh('PUT', `/repos/${owner}/${repo}/actions/variables/${encodeURIComponent(name)}`, { name, value });
-  if (!r.ok) throw new Error(`写入变量 ${name} 失败: HTTP ${r.status}`);
+  // GitHub 的 PUT/PATCH 变量端点实测返回 404，改用「GET 查存在 → DELETE + POST 重建」绕开
+  const ex = await gh('GET', `/repos/${owner}/${repo}/actions/variables/${encodeURIComponent(name)}`);
+  if (ex.ok){
+    if (ex.data && ex.data.value === value) return; // 值相同，无需操作
+    const del = await gh('DELETE', `/repos/${owner}/${repo}/actions/variables/${encodeURIComponent(name)}`);
+    if (!del.ok && del.status !== 404) throw new Error(`清理旧变量 ${name} 失败: HTTP ${del.status}`);
+  }
+  const r = await gh('POST', `/repos/${owner}/${repo}/actions/variables`, { name, value });
+  if (!r.ok && r.status !== 409) throw new Error(`写入变量 ${name} 失败: HTTP ${r.status}`);
 }
 async function listSecrets(owner, repo){
   const r = await gh('GET', `/repos/${owner}/${repo}/actions/secrets?per_page=100`);
@@ -481,8 +494,35 @@ function onPlanChange(){
 }
 function onTimeSel(){
   const v = document.getElementById('fTimeSel').value;
-  document.getElementById('cronBox').style.display = v==='custom'?'block':'none';
+  const box = document.getElementById('cronBox');
+  if (v === 'custom'){ fillTimeSelectors(); box.style.display='block'; updateCronFromBJ(); }
+  else box.style.display='none';
 }
+function fillTimeSelectors(){
+  const hSel = document.getElementById('fBJH'), mSel = document.getElementById('fBJM');
+  if (hSel.options.length) return;
+  for (let h=0; h<24; h++) hSel.add(new Option((h<10?'0':'')+h, h));
+  for (let m=0; m<60; m++) mSel.add(new Option((m<10?'0':'')+m, m));
+}
+function updateCronFromBJ(){
+  const h = +document.getElementById('fBJH').value || 0;
+  const m = +document.getElementById('fBJM').value || 0;
+  const uh = (h + 16) % 24; // 北京时间 -8 小时
+  const cron = m + ' ' + uh + ' * * *';
+  document.getElementById('fCron').value = cron;
+  const pad = n => (n<10?'0':'')+n;
+  document.getElementById('cronHint').textContent = '已换算为 UTC cron：' + cron + '（UTC ' + pad(uh) + ':' + pad(m) + '）';
+}
+function applyBJCron(cron){
+  const parts = (cron||'').trim().split(/\s+/);
+  if (parts.length >= 2 && /^\d+$/.test(parts[0]) && /^\d+$/.test(parts[1])){
+    const m = +parts[0], uh = +parts[1], bh = (uh + 8) % 24;
+    document.getElementById('fBJH').value = bh;
+    document.getElementById('fBJM').value = m;
+  }
+  document.getElementById('fCron').value = cron;
+}
+const KNOWN_CRONS = ['1 16 * * *','0 23 * * *','0 1 * * *'];
 function cronValue(){ const v=document.getElementById('fTimeSel').value; return v==='custom'?document.getElementById('fCron').value.trim():v; }
 function resetNewForm(){
   document.getElementById('fPlan').disabled = false;
@@ -519,11 +559,15 @@ function renderAccounts(){
       ? '<span class="tag green">官方双引擎 · Secrets 加密</span>'
       : '<span class="tag warn">🔒 存量部署 · 面板只读保护</span>';
     const runline = `<div class="runline" id="run-${esc(a.repo)}">📊 暂无运行记录，点击「刷新结果」查询</div>`;
+    const missTag = a.missing ? '<span class="tag warn">⚠️ 仓库已不存在</span>' : '';
     let btns = `<div class="btn-row">
         <a class="btn gray small" style="text-decoration:none" href="https://github.com/${esc(a.owner)}/${esc(a.repo)}/actions" target="_blank">📊 Actions</a>
         <button class="btn gray small" onclick="refreshResult('${esc(a.repo)}')">🔄 刷新结果</button>
       </div>`;
-    if (a.engine === 'v2'){
+    if (a.missing){
+      btns += `<div class="btn-row"><button class="btn gray small" onclick="removeAccount('${esc(a.repo)}')">✖ 移除记录</button></div>
+      <div class="hint">GitHub 上已查不到此仓库（可能已被删除）。移除记录只是清理面板列表，不会操作 GitHub。</div>`;
+    } else if (a.engine === 'v2'){
       btns += `<div class="btn-row">
         <button class="btn small" onclick="runNow('${esc(a.repo)}',this)">▶ 立即签到</button>
         <button class="btn gray small" onclick="editAccount('${esc(a.repo)}')">✏️ 编辑</button>
@@ -538,7 +582,7 @@ function renderAccounts(){
     return `<div class="card acct">
       <h3>${esc(a.name)} <span class="tag green" style="vertical-align:middle">已部署</span></h3>
       <div class="repo"><a href="https://github.com/${esc(a.owner)}/${esc(a.repo)}" target="_blank">${esc(a.owner)}/${esc(a.repo)}</a> 🔒</div>
-      <div class="tags">${planLabel(a)}${engineTag}${notifyTag(a)}</div>
+      <div class="tags">${planLabel(a)}${engineTag}${notifyTag(a)}${missTag}</div>
       <div class="runline">定时：每天（北京时间）· <span class="cron">${esc(a.schedule)}</span></div>
       <div class="runline">任务：${taskLabel(a)}</div>
       ${runline}${btns}
@@ -730,6 +774,7 @@ async function refreshResult(repo){
   const el = document.getElementById('run-'+repo);
   if (el) el.textContent = '📊 查询中…';
   const r = await gh('GET', `/repos/${acc.owner}/${acc.repo}/actions/runs?per_page=10`);
+  if (r.status === 404){ acc.missing = true; persist(); renderAccounts(); return; }
   if (!el) return;
   if (!r.ok){ el.textContent = '📊 查询失败: HTTP '+r.status; return; }
   const runs = (r.data.workflow_runs)||[];
@@ -753,7 +798,9 @@ function editAccount(repo){
   document.getElementById('fPlan').disabled = true;
   document.getElementById('fName').value = a.name;
   document.getElementById('fRepo').value = a.repo; document.getElementById('fRepo').readOnly = true;
-  document.getElementById('fTimeSel').value = a.schedule;
+  const sel = document.getElementById('fTimeSel');
+  if (KNOWN_CRONS.includes(a.schedule)){ sel.value = a.schedule; }
+  else { sel.value = 'custom'; onTimeSel(); applyBJCron(a.schedule); }
   document.getElementById('btnDeploy').textContent = '💾 保存修改';
   document.getElementById('harResult').textContent = '编辑模式：只需填写要更新的字段，留空的凭证保持不变（Secrets 值不可读取）。';
   document.getElementById('harResult').style.display = 'block';
@@ -794,6 +841,12 @@ async function redeploy(repo){
     toast('已重新部署（引擎源码与定时配置已重写）');
     addLog('部署', true, `重新部署: ${acc.repo}（${Object.keys(files).length} 个文件）`);
   } catch(e){ toast('失败: '+e.message); }
+}
+function removeAccount(repo){
+  if (!confirm('从面板移除「'+repo+'」的记录？（只是清理列表，不会操作 GitHub）')) return;
+  accounts = accounts.filter(a=>a.repo!==repo); persist(); renderAccounts();
+  addLog('删除', true, '已从面板移除失效记录: '+repo);
+  syncUp().catch(()=>{});
 }
 async function delAccount(repo){
   if (!confirm('确定删除账号 '+repo+'？将同时删除 GitHub 上的私有仓库！')) return;
